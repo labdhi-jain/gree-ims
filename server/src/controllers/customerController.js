@@ -157,8 +157,106 @@ const deleteCustomer = async (req, res, next) => {
   }
 };
 
+// POST /api/customers/bulk
+const bulkCreateCustomers = async (req, res, next) => {
+  const { customers } = req.body;
+  if (!Array.isArray(customers) || customers.length === 0) {
+    return res.status(400).json({ error: 'customers array is required and cannot be empty' });
+  }
+  if (customers.length > 1000) {
+    return res.status(400).json({ error: 'Maximum 1000 customers can be uploaded at once' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existingRes = await client.query('SELECT LOWER(TRIM(customer_name)) AS name_lower FROM customers');
+    const existingNames = new Set(existingRes.rows.filter((r) => r.name_lower).map((r) => r.name_lower));
+
+    const rowErrors = [];
+    const seenNames = new Set();
+    const normalizedRows = [];
+
+    for (let i = 0; i < customers.length; i++) {
+      const item = customers[i] || {};
+      const rowNum = Number(item.rowNumber) || i + 2;
+      const errs = [];
+
+      const customerName = String(item.customer_name || '').trim();
+      const phone = item.phone !== undefined && item.phone !== null ? String(item.phone).trim() : '';
+      const email = item.email !== undefined && item.email !== null ? String(item.email).trim() : '';
+      const address = item.address !== undefined && item.address !== null ? String(item.address).trim() : '';
+
+      if (!customerName) {
+        errs.push('Customer Name is required');
+      } else {
+        const lower = customerName.toLowerCase();
+        if (existingNames.has(lower)) {
+          errs.push(`Customer "${customerName}" already exists`);
+        } else if (seenNames.has(lower)) {
+          errs.push(`Duplicate Customer Name "${customerName}" in sheet`);
+        } else {
+          seenNames.add(lower);
+        }
+      }
+
+      if (email && !EMAIL_REGEX.test(email)) {
+        errs.push('Invalid email format');
+      }
+      if (phone && !PHONE_REGEX.test(phone)) {
+        errs.push('Phone must be 7-15 digits');
+      }
+
+      if (errs.length > 0) {
+        rowErrors.push({ row: rowNum, customer_name: customerName || '(empty)', error: errs.join('; ') });
+      } else {
+        normalizedRows.push({
+          customer_name: customerName,
+          phone: phone || null,
+          email: email || null,
+          address: address || null,
+        });
+      }
+    }
+
+    if (rowErrors.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `${rowErrors.length} row(s) have validation errors`,
+        rowErrors,
+      });
+    }
+
+    const createdBy = req.user ? req.user.id : null;
+    const inserted = [];
+    for (const r of normalizedRows) {
+      const ins = await client.query(
+        `INSERT INTO customers (customer_name, address, phone, email, created_by)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [r.customer_name, r.address, r.phone, r.email, createdBy]
+      );
+      inserted.push(ins.rows[0]);
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      message: `${inserted.length} customer(s) uploaded successfully`,
+      count: inserted.length,
+      customers: inserted,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    next(err);
+  } finally {
+    client.release();
+  }
+};
+
 module.exports = {
   createCustomer,
+  bulkCreateCustomers,
   getAllCustomers,
   getCustomerById,
   updateCustomer,

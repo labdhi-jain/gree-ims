@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   createCustomer,
+  bulkCreateCustomers,
   getAllCustomers,
   getCustomerById,
   updateCustomer,
@@ -9,6 +10,7 @@ const {
 } = require('../controllers/customerController');
 
 router.post('/', createCustomer);
+router.post('/bulk', bulkCreateCustomers);
 router.get('/', getAllCustomers);
 router.get('/:id', getCustomerById);
 router.put('/:id', updateCustomer);
