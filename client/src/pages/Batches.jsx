@@ -7,6 +7,7 @@ import { fmtDate } from '../utils/date';
 import DateInput from '../components/DateInput';
 import DateSortButton from '../components/DateSortButton';
 import usePersistedSearchParams from '../utils/usePersistedSearchParams';
+import MaterialInBulkUploadModal, { downloadMaterialInDemoTemplate } from '../components/MaterialInBulkUploadModal';
 
 const today = () => new Date().toISOString().split('T')[0];
 const monthStart = () => {
@@ -49,6 +50,7 @@ export default function Batches() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const updateParams = (updates) => {
     setSearchParams((prev) => {
@@ -183,13 +185,43 @@ export default function Batches() {
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
         <h2 className="text-2xl font-bold text-gray-800">Material In</h2>
-        <Link
-          to="/batches/new"
-          className="bg-yellow-500 text-gray-900 px-4 py-2 rounded hover:bg-yellow-600 transition-colors font-semibold text-sm text-center"
-        >
-          + Stock Entry
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => downloadMaterialInDemoTemplate(products)}
+            className="px-3 py-2 border border-gray-300 bg-white text-gray-700 rounded hover:bg-gray-50 transition-colors text-sm font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <svg className="w-4 h-4 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Demo Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="px-4 py-2 border border-yellow-500 bg-yellow-50 text-gray-900 rounded hover:bg-yellow-100 transition-colors font-medium text-sm cursor-pointer"
+          >
+            Bulk Upload Excel
+          </button>
+          <Link
+            to="/batches/new"
+            className="bg-yellow-500 text-gray-900 px-4 py-2 rounded hover:bg-yellow-600 transition-colors font-semibold text-sm text-center"
+          >
+            + Stock Entry
+          </Link>
+        </div>
       </div>
+
+      <MaterialInBulkUploadModal
+        isOpen={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        products={products}
+        suppliers={suppliers}
+        onSuccess={({ count, voucherNumber }) => {
+          showToast(`${count} ${count === 1 ? 'item' : 'items'} saved${voucherNumber ? ` (${voucherNumber})` : ''}`);
+          fetchData(tab, filterProductId, filterSupplierId, fromDate, toDate, sortOrder, page, limit);
+        }}
+      />
 
       {/* Tabs */}
       <div className="flex gap-1 mb-4 bg-gray-100 rounded-lg p-1 w-fit">
