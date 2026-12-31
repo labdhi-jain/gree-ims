@@ -96,6 +96,24 @@ const createBulkBatches = async (req, res, next) => {
       }
     }
 
+    const supplierCheck = await pool.query('SELECT id FROM customers WHERE id = $1', [supplier_id]);
+    if (supplierCheck.rows.length === 0) {
+      return res.status(400).json({
+        error: `Selected supplier does not exist in the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please refresh or switch workspace.`,
+      });
+    }
+
+    const uniqueProductIds = [...new Set(items.map((i) => i.product_id))];
+    const prodCheck = await pool.query('SELECT id FROM products WHERE id = ANY($1::uuid[])', [uniqueProductIds]);
+    const validProductSet = new Set(prodCheck.rows.map((r) => r.id));
+    for (let i = 0; i < items.length; i++) {
+      if (!validProductSet.has(items[i].product_id)) {
+        return res.status(400).json({
+          error: `Item ${i + 1}: Product not found in the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Your workspace may have changed — please check Old/New mode or refresh.`,
+        });
+      }
+    }
+
     const client = await pool.connect();
     const results = [];
 
@@ -162,6 +180,11 @@ const createBulkBatches = async (req, res, next) => {
       await client.query('ROLLBACK');
       if (txErr.code === '23505') {
         return res.status(409).json({ error: 'Duplicate batch number found. Each batch number must be unique per product.' });
+      }
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Product or supplier reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please refresh or verify Old/New workspace.`,
+        });
       }
       throw txErr;
     } finally {
