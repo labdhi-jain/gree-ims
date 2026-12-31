@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
 import Pagination from '../components/Pagination';
 import { fmtDate } from '../utils/date';
@@ -29,6 +30,8 @@ const fmtBoxLoose = (o) => {
 
 export default function Orders() {
   const navigate = useNavigate();
+  const { workspaceMode } = useAuth();
+  const isNewWorkspace = workspaceMode === 'new';
   const [searchParams, setSearchParams, pendingRestore] = usePersistedSearchParams('mo_filters');
   const filters = {
     customer_id: searchParams.get('customer_id') || '',
@@ -320,7 +323,7 @@ export default function Orders() {
               <div className="text-sm text-gray-500">
                 <span className="text-gray-400">Qty:</span>{' '}
                 <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-semibold">{fmtBoxLoose(o)}</span>
-                {o.dispatch_transport && (
+                {isNewWorkspace && o.dispatch_transport && (
                   <span className={`ml-2 px-2 py-0.5 rounded text-xs font-medium ${o.dispatch_lr_number ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'}`}>
                     {o.dispatch_transport}{o.dispatch_lr_number ? ` • LR ${o.dispatch_lr_number}` : ' • LR Pending'}
                   </span>
@@ -369,7 +372,9 @@ export default function Orders() {
                   Material Out Date {filters.sort_order === 'asc' ? '↑' : '↓'}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total Qty</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Dispatch</th>
+                {isNewWorkspace && (
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Dispatch</th>
+                )}
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
               </tr>
@@ -402,22 +407,24 @@ export default function Orders() {
                       {fmtBoxLoose(o)}
                     </span>
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-xs">
-                    {o.dispatch_transport ? (
-                      <div>
-                        <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                          {o.dispatch_transport}
-                        </span>
-                        <div className={`mt-1 ${o.dispatch_lr_number ? 'text-green-700 font-medium' : 'text-amber-700'}`}>
-                          {o.dispatch_lr_number ? `LR: ${o.dispatch_lr_number}` : 'LR Pending'}
+                  {isNewWorkspace && (
+                    <td className="px-6 py-4 whitespace-nowrap text-xs">
+                      {o.dispatch_transport ? (
+                        <div>
+                          <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                            {o.dispatch_transport}
+                          </span>
+                          <div className={`mt-1 ${o.dispatch_lr_number ? 'text-green-700 font-medium' : 'text-amber-700'}`}>
+                            {o.dispatch_lr_number ? `LR: ${o.dispatch_lr_number}` : 'LR Pending'}
+                          </div>
                         </div>
-                      </div>
-                    ) : o.status === 'completed' ? (
-                      <span className="text-gray-400">Not Dispatched</span>
-                    ) : (
-                      <span className="text-gray-300">&mdash;</span>
-                    )}
-                  </td>
+                      ) : o.status === 'completed' ? (
+                        <span className="text-gray-400">Not Dispatched</span>
+                      ) : (
+                        <span className="text-gray-300">&mdash;</span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-6 py-4 whitespace-nowrap">
                     {statusBadge(o)}
                   </td>

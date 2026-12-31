@@ -9,7 +9,8 @@ export default function OrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, workspaceMode } = useAuth();
+  const isNewWorkspace = workspaceMode === 'new';
   const showDispatchLink = hasDispatchAccess(user);
   const allowDispatchEdit = canDispatchEdit(user);
   const backTo = location.state?.from || '/orders';
@@ -139,7 +140,7 @@ export default function OrderDetail() {
               Edit
             </Link>
           )}
-          {order.status === 'completed' && allowDispatchEdit && order.party_name && (!order.dispatches || order.dispatches.length === 0) && (
+          {isNewWorkspace && order.status === 'completed' && allowDispatchEdit && order.party_name && (!order.dispatches || order.dispatches.length === 0) && (
             <Link
               to={`/dispatch?invoice=${encodeURIComponent(order.party_name)}`}
               className="bg-yellow-400 text-gray-900 px-4 py-2 rounded hover:bg-yellow-500 transition-colors text-sm font-semibold"
@@ -257,8 +258,8 @@ export default function OrderDetail() {
         </div>
       </div>
 
-      {/* Screen-only: Linked Dispatch Status */}
-      {order.status === 'completed' && (
+      {/* Screen-only: Linked Dispatch Status (New 2027+ workspace only) */}
+      {isNewWorkspace && order.status === 'completed' && (
         <div className="no-print bg-white rounded shadow p-5 sm:p-6 mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h4 className="text-sm font-medium text-gray-500 uppercase">Dispatch Details (via Invoice No.)</h4>

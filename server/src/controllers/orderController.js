@@ -238,13 +238,20 @@ const getAllOrders = async (req, res, next) => {
     const offset = (Number(page) - 1) * Number(limit);
     params.push(Number(limit));
     params.push(offset);
+    const isNewWorkspace = req.workspaceMode === 'new';
     const dataQuery = `
       SELECT o.*, c.customer_name,
              q.total_boxes, q.total_loose, q.total_qty, q.box_label, q.loose_label,
-             d.dispatch_id, d.dispatch_transport, d.dispatch_lr_number, d.dispatch_date
+             ${
+               isNewWorkspace
+                 ? 'd.dispatch_id, d.dispatch_transport, d.dispatch_lr_number, d.dispatch_date'
+                 : 'NULL::uuid AS dispatch_id, NULL::text AS dispatch_transport, NULL::text AS dispatch_lr_number, NULL::text AS dispatch_date'
+             }
       FROM orders o
       JOIN customers c ON c.id = o.customer_id
-      LEFT JOIN LATERAL (
+      ${
+        isNewWorkspace
+          ? `LEFT JOIN LATERAL (
         SELECT de.id AS dispatch_id,
                de.transport AS dispatch_transport,
                de.lr_number AS dispatch_lr_number,
@@ -254,7 +261,9 @@ const getAllOrders = async (req, res, next) => {
           AND LOWER(TRIM(de.invoice_number)) = LOWER(TRIM(o.party_name))
         ORDER BY de.dispatch_date DESC, de.created_at DESC
         LIMIT 1
-      ) d ON true
+      ) d ON true`
+          : ''
+      }
       LEFT JOIN LATERAL (
         SELECT
           COALESCE(SUM(CASE WHEN sub.sub_unit IS NOT NULL AND sub.qty_per_box > 0 THEN FLOOR(sub.qty / sub.qty_per_box) ELSE 0 END), 0)::int AS total_boxes,
@@ -352,7 +361,7 @@ const getOrderById = async (req, res, next) => {
     }));
 
     let dispatches = [];
-    if (order.party_name && String(order.party_name).trim()) {
+    if (req.workspaceMode === 'new' && order.party_name && String(order.party_name).trim()) {
       const dispRes = await pool.query(
         `SELECT id,
                 TO_CHAR(dispatch_date, 'YYYY-MM-DD') AS dispatch_date,
