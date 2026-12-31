@@ -167,6 +167,11 @@ const createOrder = async (req, res, next) => {
       });
     } catch (txErr) {
       await client.query('ROLLBACK');
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Customer or product reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please verify Old/New workspace or refresh.`,
+        });
+      }
       throw txErr;
     } finally {
       client.release();
@@ -509,6 +514,11 @@ const updateOrder = async (req, res, next) => {
       res.json({ order: updatedOrder.rows[0], items: deductionDetails });
     } catch (txErr) {
       await client.query('ROLLBACK');
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Customer or product reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please verify Old/New workspace or refresh.`,
+        });
+      }
       throw txErr;
     } finally {
       client.release();
@@ -561,6 +571,11 @@ const deleteOrder = async (req, res, next) => {
       res.json({ message: 'Order deleted successfully' });
     } catch (txErr) {
       await client.query('ROLLBACK');
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Customer or product reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please verify Old/New workspace or refresh.`,
+        });
+      }
       throw txErr;
     } finally {
       client.release();
@@ -602,6 +617,11 @@ const convertToMO = async (req, res, next) => {
       res.json({ order: result.rows[0] });
     } catch (txErr) {
       await client.query('ROLLBACK');
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Customer or product reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please verify Old/New workspace or refresh.`,
+        });
+      }
       throw txErr;
     } finally {
       client.release();
@@ -692,6 +712,11 @@ const cancelHold = async (req, res, next) => {
       res.json({ order: result.rows[0] });
     } catch (txErr) {
       await client.query('ROLLBACK');
+      if (txErr.code === '23503') {
+        return res.status(400).json({
+          error: `Customer or product reference does not match the current (${req.workspaceMode === 'new' ? 'New' : 'Old'}) workspace. Please verify Old/New workspace or refresh.`,
+        });
+      }
       throw txErr;
     } finally {
       client.release();

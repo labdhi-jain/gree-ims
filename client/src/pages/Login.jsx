@@ -1,10 +1,13 @@
 import { useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { handleFormKeyDown } from '../utils/formKeyboard';
+import { hasImsAccess, hasDispatchAccess } from '../utils/erpAccess';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const targetModule = searchParams.get('module');
   const formRef = useRef(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -12,12 +15,29 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  if (user) {
+    if (targetModule === 'dispatch' && hasDispatchAccess(user)) {
+      return <Navigate to="/dispatch" replace />;
+    }
+    if (targetModule === 'ims' && hasImsAccess(user)) {
+      return <Navigate to="/ims" replace />;
+    }
+    return <Navigate to="/" replace />;
+  }
+
+  const moduleLabel =
+    targetModule === 'dispatch'
+      ? 'Dispatch Management'
+      : targetModule === 'ims'
+      ? 'Inventory Management System'
+      : 'GREE Marketing ERP';
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, targetModule);
     } catch (err) {
       setError(
         err.response?.data?.error?.message ||
@@ -40,7 +60,7 @@ export default function Login() {
             <img src="/gree-favicon.png" alt="GREE Man" className="h-12 w-12 object-contain" />
           </div>
           <h1 className="text-xl font-bold text-yellow-500">GREE Marketing</h1>
-          <p className="text-sm text-gray-500">Inventory & Stock Management</p>
+          <p className="text-sm text-gray-500">{moduleLabel}</p>
         </div>
 
         {/* Error */}
@@ -115,7 +135,13 @@ export default function Login() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-xs text-gray-400">
+        <div className="mt-5 text-center">
+          <Link to="/" className="text-xs text-blue-700 hover:underline font-medium">
+            &larr; Back to ERP Module Selector
+          </Link>
+        </div>
+
+        <div className="mt-4 text-center text-xs text-gray-400">
           GREE Marketing India LLP &mdash; Chennai
         </div>
       </div>

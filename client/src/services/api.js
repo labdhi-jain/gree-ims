@@ -14,8 +14,8 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    const wsMode = localStorage.getItem('workspace_mode') === 'new' ? 'new' : 'old';
-    const wsToken = localStorage.getItem('workspace_token');
+    const wsMode = sessionStorage.getItem('workspace_mode') === 'new' ? 'new' : 'old';
+    const wsToken = sessionStorage.getItem('workspace_token');
     config.headers['X-Workspace-Mode'] = wsMode;
     if (wsMode === 'new' && wsToken) {
       config.headers['X-Workspace-Token'] = wsToken;
@@ -33,6 +33,8 @@ api.interceptors.response.use(
       localStorage.removeItem('token');
       localStorage.removeItem('workspace_token');
       localStorage.removeItem('workspace_mode');
+      sessionStorage.removeItem('workspace_token');
+      sessionStorage.removeItem('workspace_mode');
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }

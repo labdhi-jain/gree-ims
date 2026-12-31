@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { hasImsAccess, hasDispatchAccess } from '../utils/erpAccess';
 
 const AuthContext = createContext(null);
 
@@ -13,7 +14,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('token'));
   const [workspaceMode, setWorkspaceMode] = useState(
-    localStorage.getItem('workspace_mode') === 'new' && localStorage.getItem('workspace_token') ? 'new' : 'old'
+    sessionStorage.getItem('workspace_mode') === 'new' && sessionStorage.getItem('workspace_token') ? 'new' : 'old'
   );
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [pendingNewPrompt, setPendingNewPrompt] = useState(false);
@@ -22,9 +23,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     const onWorkspaceLocked = () => {
-      localStorage.setItem('workspace_mode', 'old');
-      localStorage.removeItem('workspace_token');
-      setWorkspaceMode('old');
+      sessionStorage.removeItem('workspace_token');
       setPendingNewPrompt(true);
     };
     window.addEventListener('workspace-locked', onWorkspaceLocked);
@@ -42,18 +41,20 @@ export function AuthProvider({ children }) {
         const res = await api.get('/auth/me');
         setUser(res.data);
         setToken(storedToken);
-        const wsToken = localStorage.getItem('workspace_token');
-        const storedMode = localStorage.getItem('workspace_mode');
+        const wsToken = sessionStorage.getItem('workspace_token');
+        const storedMode = sessionStorage.getItem('workspace_mode');
         if (storedMode === 'new' && wsToken) {
           setWorkspaceMode('new');
         } else {
-          localStorage.setItem('workspace_mode', 'old');
+          sessionStorage.setItem('workspace_mode', 'old');
           setWorkspaceMode('old');
         }
       } catch {
         localStorage.removeItem('token');
         localStorage.removeItem('workspace_token');
         localStorage.removeItem('workspace_mode');
+        sessionStorage.removeItem('workspace_token');
+        sessionStorage.removeItem('workspace_mode');
         setToken(null);
         setUser(null);
         setWorkspaceMode('old');
@@ -64,20 +65,22 @@ export function AuthProvider({ children }) {
     validateToken();
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (email, password, targetModule = null) => {
     const res = await api.post('/auth/login', { email, password });
     const { token: newToken, user: userData, workspace, workspaceToken, pendingWorkspace } = res.data;
     clearSavedFilters();
     localStorage.setItem('token', newToken);
+    localStorage.removeItem('workspace_mode');
+    localStorage.removeItem('workspace_token');
 
     if (workspace === 'new' && workspaceToken) {
-      localStorage.setItem('workspace_mode', 'new');
-      localStorage.setItem('workspace_token', workspaceToken);
+      sessionStorage.setItem('workspace_mode', 'new');
+      sessionStorage.setItem('workspace_token', workspaceToken);
       setWorkspaceMode('new');
       setPendingNewPrompt(false);
     } else {
-      localStorage.setItem('workspace_mode', 'old');
-      localStorage.removeItem('workspace_token');
+      sessionStorage.setItem('workspace_mode', 'old');
+      sessionStorage.removeItem('workspace_token');
       setWorkspaceMode('old');
       setPendingNewPrompt(pendingWorkspace === 'new');
     }
@@ -85,19 +88,36 @@ export function AuthProvider({ children }) {
     setToken(newToken);
     setUser(userData);
     setWorkspaceEpoch((e) => e + 1);
-    navigate('/');
+
+    const canIms = hasImsAccess(userData);
+    const canDispatch = hasDispatchAccess(userData);
+
+    if (targetModule === 'dispatch' && canDispatch) {
+      navigate('/dispatch');
+    } else if (targetModule === 'ims' && canIms) {
+      navigate('/ims');
+    } else if (canIms && !canDispatch) {
+      navigate('/ims');
+    } else if (canDispatch && !hasImsAccess(userData)) {
+      navigate('/dispatch');
+    } else {
+      navigate('/');
+    }
   };
 
   const unlockNewWorkspace = async (adminPassword) => {
+    const wasAlreadyNew = workspaceMode === 'new';
     const res = await api.post('/auth/unlock-new', { password: adminPassword });
     const { workspaceToken } = res.data;
-    clearSavedFilters();
-    localStorage.setItem('workspace_mode', 'new');
-    localStorage.setItem('workspace_token', workspaceToken);
+    sessionStorage.setItem('workspace_mode', 'new');
+    sessionStorage.setItem('workspace_token', workspaceToken);
     setWorkspaceMode('new');
     setPendingNewPrompt(false);
-    setWorkspaceEpoch((e) => e + 1);
-    navigate('/');
+    if (!wasAlreadyNew) {
+      clearSavedFilters();
+      setWorkspaceEpoch((e) => e + 1);
+      navigate('/ims');
+    }
     return res.data;
   };
 
@@ -106,19 +126,23 @@ export function AuthProvider({ children }) {
       await api.post('/auth/set-workspace', { mode: 'old' });
     } catch {}
     clearSavedFilters();
-    localStorage.setItem('workspace_mode', 'old');
-    localStorage.removeItem('workspace_token');
+    sessionStorage.setItem('workspace_mode', 'old');
+    sessionStorage.removeItem('workspace_token');
     setWorkspaceMode('old');
     setPendingNewPrompt(false);
     setWorkspaceEpoch((e) => e + 1);
-    navigate('/');
+    navigate('/ims');
   };
 
   const dismissPendingNewPrompt = async () => {
     try {
       await api.post('/auth/set-workspace', { mode: 'old' });
     } catch {}
+    sessionStorage.setItem('workspace_mode', 'old');
+    sessionStorage.removeItem('workspace_token');
+    setWorkspaceMode('old');
     setPendingNewPrompt(false);
+    setWorkspaceEpoch((e) => e + 1);
   };
 
   const logout = async () => {
@@ -128,6 +152,8 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('token');
     localStorage.removeItem('workspace_token');
     localStorage.removeItem('workspace_mode');
+    sessionStorage.removeItem('workspace_token');
+    sessionStorage.removeItem('workspace_mode');
     setToken(null);
     setUser(null);
     setWorkspaceMode('old');

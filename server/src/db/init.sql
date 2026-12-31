@@ -361,3 +361,62 @@ BEGIN
         ALTER TABLE ims_new.stock_movements ADD CONSTRAINT ims_new_stock_movements_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
     END IF;
 END $$;
+
+-- ============================================
+-- Dispatch Management Module (Transporters + Entries + Roles)
+-- ============================================
+CREATE TABLE IF NOT EXISTS public.transporters (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(100) NOT NULL UNIQUE,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.transporters (name)
+VALUES ('Pragathi'), ('VRL'), ('Pon Pure'), ('ABT'), ('CXL Logistics'), ('Others')
+ON CONFLICT (name) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.dispatch_entries (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    dispatch_date DATE NOT NULL,
+    customer_name VARCHAR(255) NOT NULL,
+    weight NUMERIC(10, 3),
+    lr_number VARCHAR(100),
+    destination VARCHAR(255),
+    transport VARCHAR(100) NOT NULL,
+    invoice_number VARCHAR(100),
+    lot_boxes INTEGER,
+    entry_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    created_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_entries_date ON public.dispatch_entries(dispatch_date DESC);
+CREATE INDEX IF NOT EXISTS idx_dispatch_entries_transport ON public.dispatch_entries(transport);
+CREATE INDEX IF NOT EXISTS idx_dispatch_entries_lr ON public.dispatch_entries(lr_number);
+CREATE INDEX IF NOT EXISTS idx_dispatch_entries_invoice ON public.dispatch_entries(invoice_number);
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.roles WHERE name = 'admin') THEN
+        UPDATE public.roles
+        SET capabilities = ARRAY(
+            SELECT DISTINCT unnest(capabilities || ARRAY['dispatch_view','dispatch_entry','dispatch_delete'])
+        )
+        WHERE name = 'admin';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM public.roles WHERE name = 'viewer') THEN
+        UPDATE public.roles
+        SET capabilities = ARRAY(
+            SELECT DISTINCT unnest(capabilities || ARRAY['dispatch_view'])
+        )
+        WHERE name = 'viewer';
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.roles WHERE name = 'data_entry') THEN
+        INSERT INTO public.roles (name, capabilities, is_system)
+        VALUES ('data_entry', ARRAY['dispatch_view','dispatch_entry'], false);
+    END IF;
+END $$;
