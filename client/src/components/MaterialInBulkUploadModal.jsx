@@ -197,6 +197,8 @@ export default function MaterialInBulkUploadModal({
       if (p.product_name) productByName.set(normMatch(p.product_name), p);
     });
 
+    const seenProductBatches = new Set();
+
     return rawParsedRows.map((r) => {
       const matchedProduct =
         (r.pCode && productByCode.get(normMatch(r.pCode))) ||
@@ -206,9 +208,16 @@ export default function MaterialInBulkUploadModal({
       const errs = [];
       if (!matchedProduct) {
         errs.push(products.length === 0 ? 'Loading products from workspace...' : 'Product not found in current workspace');
+      } else if (r.batchNumber) {
+        const batchKey = `${matchedProduct.id}::${normMatch(r.batchNumber)}`;
+        if (seenProductBatches.has(batchKey)) {
+          errs.push('Duplicate product + batch number in sheet');
+        } else {
+          seenProductBatches.add(batchKey);
+        }
       }
 
-      const numQty = Number(r.rawQtyStr);
+      const numQty = Number(String(r.rawQtyStr).replace(/,/g, ''));
       if (!Number.isFinite(numQty) || numQty <= 0) {
         errs.push('Quantity must be greater than 0');
       }
