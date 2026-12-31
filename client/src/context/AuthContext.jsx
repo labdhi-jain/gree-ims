@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { hasImsAccess, hasDispatchAccess } from '../utils/erpAccess';
 
 const AuthContext = createContext(null);
 
@@ -64,7 +65,7 @@ export function AuthProvider({ children }) {
     validateToken();
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (email, password, targetModule = null) => {
     const res = await api.post('/auth/login', { email, password });
     const { token: newToken, user: userData, workspace, workspaceToken, pendingWorkspace } = res.data;
     clearSavedFilters();
@@ -87,7 +88,21 @@ export function AuthProvider({ children }) {
     setToken(newToken);
     setUser(userData);
     setWorkspaceEpoch((e) => e + 1);
-    navigate('/');
+
+    const canIms = hasImsAccess(userData);
+    const canDispatch = hasDispatchAccess(userData);
+
+    if (targetModule === 'dispatch' && canDispatch) {
+      navigate('/dispatch');
+    } else if (targetModule === 'ims' && canIms) {
+      navigate('/ims');
+    } else if (canIms && !canDispatch) {
+      navigate('/ims');
+    } else if (canDispatch && !hasImsAccess(userData)) {
+      navigate('/dispatch');
+    } else {
+      navigate('/');
+    }
   };
 
   const unlockNewWorkspace = async (adminPassword) => {
@@ -101,7 +116,7 @@ export function AuthProvider({ children }) {
     if (!wasAlreadyNew) {
       clearSavedFilters();
       setWorkspaceEpoch((e) => e + 1);
-      navigate('/');
+      navigate('/ims');
     }
     return res.data;
   };
@@ -116,7 +131,7 @@ export function AuthProvider({ children }) {
     setWorkspaceMode('old');
     setPendingNewPrompt(false);
     setWorkspaceEpoch((e) => e + 1);
-    navigate('/');
+    navigate('/ims');
   };
 
   const dismissPendingNewPrompt = async () => {

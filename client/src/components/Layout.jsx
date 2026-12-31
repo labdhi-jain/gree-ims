@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { hasDispatchAccess } from '../utils/erpAccess';
 
 const allNavItems = [
-  { to: '/', label: 'Dashboard', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0h4', capability: 'dashboard' },
+  { to: '/ims', label: 'Dashboard', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0h4', capability: 'dashboard' },
   { to: '/products', label: 'Products', icon: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4', capability: 'products' },
   { to: '/categories', label: 'Categories', icon: 'M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z', capability: 'categories' },
   { to: '/customers', label: 'Customers', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z', capability: 'customers' },
@@ -34,6 +35,8 @@ export default function Layout() {
     switchToOldWorkspace,
     dismissPendingNewPrompt,
   } = useAuth();
+  const navigate = useNavigate();
+  const showDispatchSwitch = hasDispatchAccess(user);
 
   useEffect(() => {
     if (pendingNewPrompt) {
@@ -164,7 +167,7 @@ export default function Layout() {
             <NavLink
               key={item.to}
               to={item.to}
-              end={item.to === '/'}
+              end={item.to === '/ims'}
               onClick={() => setMobileOpen(false)}
               title={collapsed ? item.label : undefined}
               className={({ isActive }) =>
@@ -229,7 +232,25 @@ export default function Layout() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-4 flex-shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="px-2.5 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded transition-colors hidden sm:inline-flex"
+              title="All ERP Apps"
+            >
+              ERP Home
+            </button>
+            {showDispatchSwitch && (
+              <button
+                type="button"
+                onClick={() => navigate('/dispatch')}
+                className="px-3 py-1.5 text-xs font-semibold text-gray-900 bg-yellow-400 hover:bg-yellow-500 rounded transition-colors hidden md:inline-flex items-center gap-1"
+                title="Switch to Dispatch Management"
+              >
+                Dispatch &rarr;
+              </button>
+            )}
             {/* Old / New Workspace Switch */}
             <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200" role="group" aria-label="Workspace mode switch">
               <button

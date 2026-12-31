@@ -89,7 +89,7 @@ export default function Dashboard() {
               {data.recent_orders.map((o) => (
                 <div
                   key={o.id}
-                  onClick={() => navigate(`/orders/${o.id}`, { state: { from: '/', backLabel: 'Back to Dashboard' } })}
+                  onClick={() => navigate(`/orders/${o.id}`, { state: { from: '/ims', backLabel: 'Back to Dashboard' } })}
                   className="px-5 py-3 flex items-center justify-between cursor-pointer hover:bg-gray-50"
                 >
                   <div>

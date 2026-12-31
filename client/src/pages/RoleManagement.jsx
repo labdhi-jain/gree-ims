@@ -13,6 +13,10 @@ const ALL_CAPABILITIES = [
   { key: 'reports', label: 'Reports' },
   { key: 'user_management', label: 'User Management' },
   { key: 'role_management', label: 'Role Management' },
+  { key: 'unit_management', label: 'Unit Management' },
+  { key: 'dispatch_view', label: 'Dispatch: View & Final Messages' },
+  { key: 'dispatch_entry', label: 'Dispatch: Add, Edit & Excel Import' },
+  { key: 'dispatch_delete', label: 'Dispatch: Delete & Manage Transporters' },
 ];
 
 const emptyForm = { name: '', capabilities: [] };

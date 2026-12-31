@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { Link, Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function ProtectedRoute({ roles }) {
@@ -34,7 +34,10 @@ export default function ProtectedRoute({ roles }) {
         <div className="text-center p-8">
           <div className="text-6xl font-bold text-gray-300 mb-4">403</div>
           <h2 className="text-xl font-semibold text-gray-700 mb-2">Access Denied</h2>
-          <p className="text-gray-500">You do not have permission to access this page.</p>
+          <p className="text-gray-500 mb-4">You do not have permission to access this page.</p>
+          <Link to="/" className="inline-block px-4 py-2 text-sm font-semibold bg-yellow-500 hover:bg-yellow-600 text-gray-900 rounded-md">
+            Back to ERP Home
+          </Link>
         </div>
       </div>
     );

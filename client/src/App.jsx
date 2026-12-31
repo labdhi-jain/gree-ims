@@ -2,6 +2,8 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
+import DispatchLayout from './components/DispatchLayout';
+import ModuleLauncher from './pages/ModuleLauncher';
 import Login from './pages/Login';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
@@ -25,21 +27,26 @@ import ProductMovementDetail from './pages/ProductMovementDetail';
 import UserManagement from './pages/UserManagement';
 import RoleManagement from './pages/RoleManagement';
 import UnitManagement from './pages/UnitManagement';
+import DispatchRegister from './pages/DispatchRegister';
+import DispatchMessages from './pages/DispatchMessages';
+import DispatchTransporters from './pages/DispatchTransporters';
+import { IMS_CAPABILITIES, DISPATCH_CAPABILITIES } from './utils/erpAccess';
 
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          {/* Public route */}
+          {/* Public routes */}
+          <Route path="/" element={<ModuleLauncher />} />
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
 
-          {/* Protected routes */}
-          <Route element={<ProtectedRoute />}>
+          {/* Inventory Management System */}
+          <Route element={<ProtectedRoute roles={['admin', ...IMS_CAPABILITIES]} />}>
             <Route element={<Layout />}>
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/ims" element={<Dashboard />} />
               <Route path="/products" element={<Products />} />
               <Route path="/products/new" element={<ProductForm />} />
               <Route path="/products/:id/edit" element={<ProductForm />} />
@@ -63,6 +70,17 @@ function App() {
               <Route path="/users" element={<UserManagement />} />
               <Route path="/roles" element={<RoleManagement />} />
               <Route path="/units" element={<UnitManagement />} />
+            </Route>
+          </Route>
+
+          {/* Dispatch Management System */}
+          <Route element={<ProtectedRoute roles={['admin', ...DISPATCH_CAPABILITIES]} />}>
+            <Route element={<DispatchLayout />}>
+              <Route path="/dispatch" element={<DispatchRegister />} />
+              <Route path="/dispatch/messages" element={<DispatchMessages />} />
+              <Route element={<ProtectedRoute roles={['admin', 'dispatch_delete']} />}>
+                <Route path="/dispatch/transporters" element={<DispatchTransporters />} />
+              </Route>
             </Route>
           </Route>
         </Routes>

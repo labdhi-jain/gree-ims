@@ -18,6 +18,7 @@ const categoryRoutes = require('./routes/categoryRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const roleRoutes = require('./routes/roleRoutes');
 const unitRoutes = require('./routes/unitRoutes');
+const dispatchRoutes = require('./routes/dispatchRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -46,6 +47,7 @@ app.use('/api/categories', authenticate, categoryRoutes);
 app.use('/api/inventory', authenticate, inventoryRoutes);
 app.use('/api/roles', roleRoutes);
 app.use('/api/units', authenticate, unitRoutes);
+app.use('/api/dispatch', authenticate, dispatchRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 
 // Error handler (must be last)
