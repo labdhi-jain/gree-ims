@@ -1,9 +1,16 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import api from '../services/api';
 import SearchableSelect from './SearchableSelect';
 import DateInput from './DateInput';
 import { handleFormKeyDown } from '../utils/formKeyboard';
+
+const normMatch = (s) =>
+  String(s ?? '')
+    .replace(/[\u00A0\s]+/g, ' ')
+    .replace(/[\u2010-\u2015]/g, '-')
+    .trim()
+    .toLowerCase();
 
 const todayISO = () => {
   const now = new Date();
@@ -164,7 +171,7 @@ export default function MaterialInBulkUploadModal({
   const [partyName, setPartyName] = useState('');
 
   const [fileName, setFileName] = useState('');
-  const [rows, setRows] = useState([]);
+  const [rawParsedRows, setRawParsedRows] = useState([]);
   const [skippedBlankCount, setSkippedBlankCount] = useState(0);
   const [parseError, setParseError] = useState('');
   const [formError, setFormError] = useState('');
@@ -182,14 +189,88 @@ export default function MaterialInBulkUploadModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  const rows = useMemo(() => {
+    const productByCode = new Map();
+    const productByName = new Map();
+    products.forEach((p) => {
+      if (p.product_code) productByCode.set(normMatch(p.product_code), p);
+      if (p.product_name) productByName.set(normMatch(p.product_name), p);
+    });
 
-  const productByCode = new Map();
-  const productByName = new Map();
-  products.forEach((p) => {
-    if (p.product_code) productByCode.set(String(p.product_code).trim().toLowerCase(), p);
-    if (p.product_name) productByName.set(String(p.product_name).trim().toLowerCase(), p);
-  });
+    return rawParsedRows.map((r) => {
+      const matchedProduct =
+        (r.pCode && productByCode.get(normMatch(r.pCode))) ||
+        (r.pName && productByName.get(normMatch(r.pName))) ||
+        null;
+
+      const errs = [];
+      if (!matchedProduct) {
+        errs.push(products.length === 0 ? 'Loading products from workspace...' : 'Product not found in current workspace');
+      }
+
+      const numQty = Number(r.rawQtyStr);
+      if (!Number.isFinite(numQty) || numQty <= 0) {
+        errs.push('Quantity must be greater than 0');
+      }
+
+      let isSubUnit = false;
+      let calcQty = numQty;
+      let displayUnit = r.unitTypeRaw || (matchedProduct?.unit || '');
+
+      if (matchedProduct && Number.isFinite(numQty) && numQty > 0) {
+        if (matchedProduct.sub_unit && matchedProduct.qty_per_box) {
+          const subLower = matchedProduct.sub_unit.toLowerCase();
+          const unitLower = r.unitTypeRaw.toLowerCase();
+          const isLoose =
+            unitLower &&
+            (unitLower === subLower ||
+              ['pcs', 'pc', 'piece', 'pieces', 'loose', 'roll', 'rolls', 'tube', 'tubes', 'bottle', 'bottles'].includes(unitLower)) &&
+            unitLower !== (matchedProduct.unit || '').toLowerCase();
+
+          if (isLoose) {
+            isSubUnit = true;
+            calcQty = numQty;
+            displayUnit = matchedProduct.sub_unit;
+          } else {
+            isSubUnit = false;
+            calcQty = numQty * Number(matchedProduct.qty_per_box);
+            displayUnit = matchedProduct.unit;
+          }
+        } else {
+          calcQty = numQty;
+          displayUnit = matchedProduct.unit || r.unitTypeRaw || 'PCS';
+        }
+
+        if (!Number.isInteger(calcQty) || calcQty <= 0) {
+          errs.push('Calculated quantity must be a whole number > 0');
+        }
+      }
+
+      const mfd = toISODate(r.mfdRaw);
+      if (!mfd.valid) errs.push('Invalid Manufacture Date (use DD/MM/YYYY)');
+
+      const exp = toISODate(r.expRaw);
+      if (!exp.valid) errs.push('Invalid Expiry Date (use DD/MM/YYYY)');
+
+      return {
+        _id: r._id,
+        rowNumber: r.rowNumber,
+        product_id: matchedProduct?.id || '',
+        product_name: matchedProduct?.product_name || r.pName || r.pCode || '(Unknown)',
+        product_code: matchedProduct?.product_code || r.pCode,
+        raw_qty: r.rawQtyStr,
+        display_unit: displayUnit,
+        is_sub_unit: isSubUnit,
+        quantity: calcQty,
+        new_batch_number: r.batchNumber || null,
+        manufacture_date: mfd.iso,
+        expiry_date: exp.iso,
+        errors: errs,
+      };
+    });
+  }, [rawParsedRows, products]);
+
+  if (!isOpen) return null;
 
   const handleFile = async (file) => {
     if (!file) return;
@@ -203,7 +284,7 @@ export default function MaterialInBulkUploadModal({
       const firstSheet = wb.SheetNames[0];
       if (!firstSheet) {
         setParseError('Excel file contains no sheets.');
-        setRows([]);
+        setRawParsedRows([]);
         setSkippedBlankCount(0);
         return;
       }
@@ -211,7 +292,7 @@ export default function MaterialInBulkUploadModal({
       const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { defval: '' });
       if (rawRows.length === 0) {
         setParseError('No rows found in the uploaded sheet.');
-        setRows([]);
+        setRawParsedRows([]);
         setSkippedBlankCount(0);
         return;
       }
@@ -236,74 +317,16 @@ export default function MaterialInBulkUploadModal({
         const mfdRaw = pickField(raw, ['manufacturedate', 'mfddate', 'mfd', 'mfgdate']);
         const expRaw = pickField(raw, ['expirydate', 'expdate', 'expiry', 'exp']);
 
-        const matchedProduct =
-          (pCode && productByCode.get(pCode.toLowerCase())) ||
-          (pName && productByName.get(pName.toLowerCase())) ||
-          null;
-
-        const errs = [];
-        if (!matchedProduct) {
-          errs.push('Product not found in current workspace');
-        }
-
-        const numQty = Number(rawQtyStr);
-        if (!Number.isFinite(numQty) || numQty <= 0) {
-          errs.push('Quantity must be greater than 0');
-        }
-
-        let isSubUnit = false;
-        let calcQty = numQty;
-        let displayUnit = unitTypeRaw || (matchedProduct?.unit || '');
-
-        if (matchedProduct && Number.isFinite(numQty) && numQty > 0) {
-          if (matchedProduct.sub_unit && matchedProduct.qty_per_box) {
-            const subLower = matchedProduct.sub_unit.toLowerCase();
-            const unitLower = unitTypeRaw.toLowerCase();
-            const isLoose =
-              unitLower &&
-              (unitLower === subLower ||
-                ['pcs', 'pc', 'piece', 'pieces', 'loose', 'roll', 'rolls', 'tube', 'tubes', 'bottle', 'bottles'].includes(unitLower)) &&
-              unitLower !== (matchedProduct.unit || '').toLowerCase();
-
-            if (isLoose) {
-              isSubUnit = true;
-              calcQty = numQty;
-              displayUnit = matchedProduct.sub_unit;
-            } else {
-              isSubUnit = false;
-              calcQty = numQty * Number(matchedProduct.qty_per_box);
-              displayUnit = matchedProduct.unit;
-            }
-          } else {
-            calcQty = numQty;
-            displayUnit = matchedProduct.unit || unitTypeRaw || 'PCS';
-          }
-
-          if (!Number.isInteger(calcQty) || calcQty <= 0) {
-            errs.push('Calculated quantity must be a whole number > 0');
-          }
-        }
-
-        const mfd = toISODate(mfdRaw);
-        if (!mfd.valid) errs.push('Invalid Manufacture Date (use DD/MM/YYYY)');
-
-        const exp = toISODate(expRaw);
-        if (!exp.valid) errs.push('Invalid Expiry Date (use DD/MM/YYYY)');
-
         parsed.push({
           _id: `${idx}-${Date.now()}`,
           rowNumber: idx + 2,
-          product_id: matchedProduct?.id || '',
-          product_name: matchedProduct?.product_name || pName || pCode || '(Unknown)',
-          product_code: matchedProduct?.product_code || pCode,
-          raw_qty: rawQtyStr,
-          display_unit: displayUnit,
-          is_sub_unit: isSubUnit,
-          quantity: calcQty,
-          new_batch_number: batchNumber || null,
-          manufacture_date: mfd.iso,
-          expiry_date: exp.iso,
-          errors: errs,
+          pName,
+          pCode,
+          rawQtyStr,
+          unitTypeRaw,
+          batchNumber,
+          mfdRaw,
+          expRaw,
         });
       });
 
@@ -312,14 +335,14 @@ export default function MaterialInBulkUploadModal({
         setParseError(
           'No rows with a Quantity > 0 were found. Enter Quantity next to the products you received and re-upload.'
         );
-        setRows([]);
+        setRawParsedRows([]);
         return;
       }
 
-      setRows(parsed);
+      setRawParsedRows(parsed);
     } catch (err) {
       setParseError(`Could not read file: ${err.message}`);
-      setRows([]);
+      setRawParsedRows([]);
       setSkippedBlankCount(0);
     }
   };
@@ -332,12 +355,12 @@ export default function MaterialInBulkUploadModal({
   };
 
   const removeRow = (id) => {
-    setRows((prev) => prev.filter((r) => r._id !== id));
+    setRawParsedRows((prev) => prev.filter((r) => r._id !== id));
   };
 
   const resetAll = () => {
     setFileName('');
-    setRows([]);
+    setRawParsedRows([]);
     setSkippedBlankCount(0);
     setParseError('');
     setFormError('');
