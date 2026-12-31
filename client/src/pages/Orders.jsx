@@ -309,17 +309,22 @@ export default function Orders() {
                   <span className="font-medium text-gray-900">
                     {o.invoice_number || <span className="text-gray-400 italic text-xs">Hold</span>}
                   </span>
-                  {o.reference_number && <span className="text-xs text-gray-400 ml-1">({o.reference_number})</span>}
+                  {o.reference_number && <span className="text-xs text-gray-400 ml-1">(Order: {o.reference_number})</span>}
                 </div>
                 {statusBadge(o)}
               </div>
               <div className="text-sm text-gray-500">
                 <span className="text-gray-400">Customer:</span> {o.customer_name}
-                {o.party_name && <span className="text-xs text-gray-400 ml-1">({o.party_name})</span>}
+                {o.party_name && <span className="text-xs text-gray-400 ml-1">(Inv: {o.party_name})</span>}
               </div>
               <div className="text-sm text-gray-500">
                 <span className="text-gray-400">Qty:</span>{' '}
                 <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-semibold">{fmtBoxLoose(o)}</span>
+                {o.dispatch_transport && (
+                  <span className={`ml-2 px-2 py-0.5 rounded text-xs font-medium ${o.dispatch_lr_number ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'}`}>
+                    {o.dispatch_transport}{o.dispatch_lr_number ? ` • LR ${o.dispatch_lr_number}` : ' • LR Pending'}
+                  </span>
+                )}
               </div>
               <div className="flex items-center justify-between">
                 <div className="text-sm text-gray-500">
@@ -364,6 +369,7 @@ export default function Orders() {
                   Material Out Date {filters.sort_order === 'asc' ? '↑' : '↓'}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total Qty</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Dispatch</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
               </tr>
@@ -381,11 +387,11 @@ export default function Orders() {
                 >
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="font-medium">{o.invoice_number || <span className="text-gray-400 italic text-xs">Hold</span>}</div>
-                    {o.reference_number && <div className="text-xs text-gray-400">{o.reference_number}</div>}
+                    {o.reference_number && <div className="text-xs text-gray-400">Order: {o.reference_number}</div>}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div>{o.customer_name}</div>
-                    {o.party_name && <div className="text-xs text-gray-400">{o.party_name}</div>}
+                    {o.party_name && <div className="text-xs text-gray-400">Invoice: {o.party_name}</div>}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div>{fmtDate(o.material_out_date || o.order_date)}</div>
@@ -395,6 +401,22 @@ export default function Orders() {
                     <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-semibold" title={o.total_qty != null ? `${o.total_qty} pcs` : undefined}>
                       {fmtBoxLoose(o)}
                     </span>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-xs">
+                    {o.dispatch_transport ? (
+                      <div>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                          {o.dispatch_transport}
+                        </span>
+                        <div className={`mt-1 ${o.dispatch_lr_number ? 'text-green-700 font-medium' : 'text-amber-700'}`}>
+                          {o.dispatch_lr_number ? `LR: ${o.dispatch_lr_number}` : 'LR Pending'}
+                        </div>
+                      </div>
+                    ) : o.status === 'completed' ? (
+                      <span className="text-gray-400">Not Dispatched</span>
+                    ) : (
+                      <span className="text-gray-300">&mdash;</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     {statusBadge(o)}

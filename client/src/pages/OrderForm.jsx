@@ -364,7 +364,7 @@ export default function OrderForm() {
     }
   };
 
-  // Order Date → Enter → Reference Number
+  // Order Date → Enter → Order No.
   const handleOrderDateKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -442,6 +442,8 @@ export default function OrderForm() {
     const newErrors = {};
     if (!customerId) newErrors.customer = 'Customer is required';
     if (!materialOutDate) newErrors.materialOutDate = 'Material out date is required';
+    if (!referenceNumber.trim()) newErrors.referenceNumber = 'Order No. is required';
+    if (!partyName.trim()) newErrors.partyName = 'Invoice No. is required';
 
     items.forEach((item) => {
       const rowErrors = [];
@@ -541,8 +543,8 @@ export default function OrderForm() {
         customer_id: customerId,
         material_out_date: materialOutDate,
         order_date: orderDate || null,
-        reference_number: referenceNumber || undefined,
-        party_name: partyName || undefined,
+        reference_number: referenceNumber.trim(),
+        party_name: partyName.trim(),
         items: payload,
         ...(isHold ? { is_hold: true } : {}),
       };
@@ -642,18 +644,26 @@ export default function OrderForm() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Reference Number</label>
-              <input ref={refNumRef} type="text" value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)}
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Order No. <span className="text-red-500">*</span>
+              </label>
+              <input ref={refNumRef} type="text" value={referenceNumber}
+                onChange={(e) => { setReferenceNumber(e.target.value); setErrors((p) => ({ ...p, referenceNumber: undefined })); }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); partyNameRef.current?.focus(); } }}
-                placeholder="Enter reference number"
-                className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500" />
+                placeholder="Enter order no."
+                className={`w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 ${errors.referenceNumber ? 'border-red-500' : 'border-gray-300'}`} />
+              {errors.referenceNumber && <p className="text-red-500 text-xs mt-1">{errors.referenceNumber}</p>}
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Party Name</label>
-              <input ref={partyNameRef} type="text" value={partyName} onChange={(e) => setPartyName(e.target.value)}
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Invoice No. <span className="text-red-500">*</span>
+              </label>
+              <input ref={partyNameRef} type="text" value={partyName}
+                onChange={(e) => { setPartyName(e.target.value); setErrors((p) => ({ ...p, partyName: undefined })); }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (items.length > 0) focusProduct(items[0].id); } }}
-                placeholder="Enter customer/party name"
-                className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500" />
+                placeholder="Enter invoice no."
+                className={`w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 ${errors.partyName ? 'border-red-500' : 'border-gray-300'}`} />
+              {errors.partyName && <p className="text-red-500 text-xs mt-1">{errors.partyName}</p>}
             </div>
           </div>
         </div>

@@ -1,12 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import api, { getFileUrl } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { hasDispatchAccess, canDispatchEdit } from '../utils/erpAccess';
 import { fmtDate } from '../utils/date';
 
 export default function OrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const showDispatchLink = hasDispatchAccess(user);
+  const allowDispatchEdit = canDispatchEdit(user);
   const backTo = location.state?.from || '/orders';
   const backLabel = location.state?.backLabel || 'Back to Material Out';
   const [order, setOrder] = useState(null);
@@ -134,6 +139,14 @@ export default function OrderDetail() {
               Edit
             </Link>
           )}
+          {order.status === 'completed' && allowDispatchEdit && order.party_name && (!order.dispatches || order.dispatches.length === 0) && (
+            <Link
+              to={`/dispatch?invoice=${encodeURIComponent(order.party_name)}`}
+              className="bg-yellow-400 text-gray-900 px-4 py-2 rounded hover:bg-yellow-500 transition-colors text-sm font-semibold"
+            >
+              Send to Dispatch &rarr;
+            </Link>
+          )}
           {order.status !== 'hold' && order.status !== 'cancelled' && (
             <button
               onClick={() => window.print()}
@@ -188,7 +201,7 @@ export default function OrderDetail() {
               <h3 className="text-base font-bold text-gray-800">
                 {order.invoice_number ? `ORDER #${order.invoice_number}` : 'HOLD ORDER'}
               </h3>
-              {order.reference_number && <p className="text-xs text-gray-500">Ref: {order.reference_number}</p>}
+              {order.reference_number && <p className="text-xs text-gray-500">Order No: {order.reference_number}</p>}
             </div>
           </div>
 
@@ -197,7 +210,7 @@ export default function OrderDetail() {
             <div>
               <p className="text-[10px] text-gray-500 italic">Dispatch To</p>
               <p className="text-xs font-semibold text-gray-800">{order.customer_name}</p>
-              {order.party_name && <p className="text-xs text-gray-500">{order.party_name}</p>}
+              {order.party_name && <p className="text-xs text-gray-500">Invoice No: {order.party_name}</p>}
             </div>
             <div className="text-right">
               <p className="text-xs text-gray-700">Material Out Date : <span className="font-semibold">{fmtDate(order.material_out_date || order.order_date)}</span></p>
@@ -243,6 +256,53 @@ export default function OrderDetail() {
           GREE Marketing India LLP | www.greebond.com
         </div>
       </div>
+
+      {/* Screen-only: Linked Dispatch Status */}
+      {order.status === 'completed' && (
+        <div className="no-print bg-white rounded shadow p-5 sm:p-6 mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h4 className="text-sm font-medium text-gray-500 uppercase">Dispatch Details (via Invoice No.)</h4>
+            {showDispatchLink && (
+              <Link
+                to={
+                  order.dispatches?.length > 0 || !allowDispatchEdit || !order.party_name
+                    ? '/dispatch'
+                    : `/dispatch?invoice=${encodeURIComponent(order.party_name)}`
+                }
+                className="text-xs font-semibold text-blue-700 hover:underline"
+              >
+                {order.dispatches?.length > 0 ? 'Open Dispatch Register →' : allowDispatchEdit && order.party_name ? 'Create Dispatch Entry →' : 'Open Dispatch Register →'}
+              </Link>
+            )}
+          </div>
+          {order.dispatches && order.dispatches.length > 0 ? (
+            <div className="divide-y divide-gray-100">
+              {order.dispatches.map((d) => (
+                <div key={d.id} className="py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
+                  <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
+                    {d.transport}
+                  </span>
+                  <span className="text-gray-600">
+                    Date: <strong className="text-gray-900">{fmtDate(d.dispatch_date)}</strong>
+                  </span>
+                  <span className="text-gray-600">
+                    LR No.:{' '}
+                    <strong className={d.lr_number ? 'text-green-700' : 'text-amber-700'}>
+                      {d.lr_number || 'Pending'}
+                    </strong>
+                  </span>
+                  {d.weight && <span className="text-gray-600">Weight: <strong className="text-gray-900">{d.weight}</strong></span>}
+                  {d.lot_boxes != null && <span className="text-gray-600">Lot: <strong className="text-gray-900">{d.lot_boxes}</strong></span>}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">
+              Not dispatched yet for Invoice No. <strong>{order.party_name || '—'}</strong>.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Screen-only: Batch Breakdown section */}
       <div className="no-print bg-white rounded shadow p-5 sm:p-8 mt-4">

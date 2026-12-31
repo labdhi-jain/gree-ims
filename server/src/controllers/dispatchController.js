@@ -25,6 +25,78 @@ const normalizeTransportName = (raw, transportMap) => {
 
 const isIsoDate = (val) => /^\d{4}-\d{2}-\d{2}$/.test(String(val || '').trim());
 
+const ORDER_LOOKUP_SQL = `
+  SELECT o.id AS order_id,
+         o.invoice_number AS mo_number,
+         o.reference_number AS order_no,
+         TRIM(o.party_name) AS invoice_number,
+         c.customer_name,
+         NULLIF(TRIM(COALESCE(c.address, '')), '') AS destination,
+         TO_CHAR(COALESCE(o.material_out_date, o.order_date), 'YYYY-MM-DD') AS material_out_date,
+         o.status,
+         o.created_at,
+         COALESCE((
+           SELECT SUM(CASE WHEN sub.sub_unit IS NOT NULL AND sub.qty_per_box > 0 THEN FLOOR(sub.qty / sub.qty_per_box) ELSE 0 END)
+           FROM (
+             SELECT p.sub_unit, p.qty_per_box, SUM(oi.quantity) AS qty
+             FROM order_items oi
+             JOIN products p ON p.id = oi.product_id
+             WHERE oi.order_id = o.id
+             GROUP BY oi.product_id, p.sub_unit, p.qty_per_box
+           ) sub
+         ), 0)::int AS lot_boxes
+  FROM orders o
+  JOIN customers c ON c.id = o.customer_id
+`;
+
+const queryWorkspaceSafe = async (targetPool, sql, params = []) => {
+  try {
+    return await targetPool.query(sql, params);
+  } catch {
+    return { rows: [] };
+  }
+};
+
+const findOrdersByInvoiceMap = async (invoiceStrings) => {
+  const keys = [...new Set((invoiceStrings || []).map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))];
+  const map = new Map();
+  if (keys.length === 0) return map;
+
+  const sql = `${ORDER_LOOKUP_SQL}
+    WHERE o.status NOT IN ('cancelled', 'expired')
+      AND NULLIF(TRIM(o.party_name), '') IS NOT NULL
+      AND LOWER(TRIM(o.party_name)) = ANY($1::text[])
+    ORDER BY o.created_at DESC`;
+
+  const [newRes, oldRes] = await Promise.all([
+    queryWorkspaceSafe(pool.newPool, sql, [keys]),
+    queryWorkspaceSafe(pool.oldPool, sql, [keys]),
+  ]);
+
+  const attach = (rows, workspace) => {
+    for (const r of rows) {
+      const k = String(r.invoice_number || '').trim().toLowerCase();
+      if (k && !map.has(k)) {
+        map.set(k, {
+          order_id: r.order_id,
+          mo_number: r.mo_number,
+          order_no: r.order_no,
+          invoice_number: r.invoice_number,
+          customer_name: r.customer_name,
+          material_out_date: r.material_out_date,
+          destination: r.destination,
+          lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : null,
+          workspace,
+        });
+      }
+    }
+  };
+
+  attach(newRes.rows, 'new');
+  attach(oldRes.rows, 'old');
+  return map;
+};
+
 // GET /api/dispatch/transporters
 const getTransporters = async (req, res, next) => {
   try {
@@ -239,8 +311,25 @@ const getEntries = async (req, res, next) => {
       masterTotal += r.count;
     }
 
+    const invoiceMap = await findOrdersByInvoiceMap(rowsRes.rows.map((r) => r.invoice_number));
+    const enriched = rowsRes.rows.map((r) => {
+      const invKey = String(r.invoice_number || '').trim().toLowerCase();
+      const linked = invKey ? invoiceMap.get(invKey) || null : null;
+      return {
+        ...r,
+        linked_order: linked
+          ? {
+              order_id: linked.order_id,
+              mo_number: linked.mo_number,
+              order_no: linked.order_no,
+              workspace: linked.workspace,
+            }
+          : null,
+      };
+    });
+
     res.json({
-      data: rowsRes.rows,
+      data: enriched,
       total,
       masterTotal,
       byTransport,
@@ -540,12 +629,135 @@ const bulkImportEntries = async (req, res, next) => {
   }
 };
 
+// GET /api/dispatch/pending-invoices — recent completed Material Out orders not yet in dispatch_entries
+const getPendingInvoices = async (req, res, next) => {
+  try {
+    const sql = `${ORDER_LOOKUP_SQL}
+      WHERE o.status = 'completed'
+        AND NULLIF(TRIM(o.party_name), '') IS NOT NULL
+      ORDER BY COALESCE(o.material_out_date, o.order_date) DESC, o.created_at DESC
+      LIMIT 60`;
+
+    const [newRes, oldRes, dispRes] = await Promise.all([
+      queryWorkspaceSafe(pool.newPool, sql),
+      queryWorkspaceSafe(pool.oldPool, sql),
+      pool.query(
+        `SELECT DISTINCT LOWER(TRIM(invoice_number)) AS inv
+         FROM public.dispatch_entries
+         WHERE NULLIF(TRIM(invoice_number), '') IS NOT NULL`
+      ),
+    ]);
+
+    const dispatchedSet = new Set(dispRes.rows.map((r) => r.inv));
+    const seen = new Set();
+    const pending = [];
+
+    const collect = (rows, workspace) => {
+      for (const r of rows) {
+        const key = String(r.invoice_number || '').trim().toLowerCase();
+        if (!key || dispatchedSet.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        pending.push({
+          order_id: r.order_id,
+          mo_number: r.mo_number,
+          order_no: r.order_no,
+          invoice_number: r.invoice_number,
+          customer_name: r.customer_name,
+          material_out_date: r.material_out_date,
+          destination: r.destination || '',
+          lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : '',
+          workspace,
+        });
+      }
+    };
+
+    collect(newRes.rows, 'new');
+    collect(oldRes.rows, 'old');
+
+    pending.sort((a, b) => (b.material_out_date || '').localeCompare(a.material_out_date || ''));
+    res.json(pending.slice(0, 30));
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /api/dispatch/lookup-invoice?invoice_number=...
+const lookupInvoice = async (req, res, next) => {
+  try {
+    const rawInvoice = String(req.query.invoice_number || '').trim();
+    if (!rawInvoice) {
+      return res.json({ found: false });
+    }
+
+    const sql = `${ORDER_LOOKUP_SQL}
+      WHERE o.status NOT IN ('cancelled', 'expired')
+        AND NULLIF(TRIM(o.party_name), '') IS NOT NULL
+        AND LOWER(TRIM(o.party_name)) = LOWER($1)
+      ORDER BY o.created_at DESC
+      LIMIT 1`;
+
+    let workspace = 'new';
+    let orderRes = await queryWorkspaceSafe(pool.newPool, sql, [rawInvoice]);
+    if (orderRes.rows.length === 0) {
+      workspace = 'old';
+      orderRes = await queryWorkspaceSafe(pool.oldPool, sql, [rawInvoice]);
+    }
+
+    if (orderRes.rows.length === 0) {
+      return res.json({ found: false });
+    }
+
+    const order = orderRes.rows[0];
+    const targetPool = workspace === 'new' ? pool.newPool : pool.oldPool;
+    const [itemsRes, dispRes] = await Promise.all([
+      queryWorkspaceSafe(
+        targetPool,
+        `SELECT p.product_name, SUM(oi.quantity)::int AS quantity, p.unit, p.sub_unit, p.qty_per_box
+         FROM order_items oi
+         JOIN products p ON p.id = oi.product_id
+         WHERE oi.order_id = $1
+         GROUP BY oi.product_id, p.product_name, p.unit, p.sub_unit, p.qty_per_box
+         ORDER BY p.product_name ASC`,
+        [order.order_id]
+      ),
+      pool.query(
+        `SELECT id, TO_CHAR(dispatch_date, 'YYYY-MM-DD') AS dispatch_date, transport, lr_number
+         FROM public.dispatch_entries
+         WHERE LOWER(TRIM(invoice_number)) = LOWER($1)
+         ORDER BY dispatch_date DESC, created_at DESC`,
+        [rawInvoice]
+      ),
+    ]);
+
+    res.json({
+      found: true,
+      order: {
+        order_id: order.order_id,
+        mo_number: order.mo_number,
+        order_no: order.order_no,
+        invoice_number: order.invoice_number,
+        customer_name: order.customer_name,
+        material_out_date: order.material_out_date,
+        destination: order.destination || '',
+        lot_boxes: order.lot_boxes > 0 ? order.lot_boxes : '',
+        workspace,
+        items: itemsRes.rows,
+      },
+      existingDispatches: dispRes.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getTransporters,
   createTransporter,
   updateTransporter,
   deleteTransporter,
   getCustomerSuggestions,
+  getPendingInvoices,
+  lookupInvoice,
   getEntries,
   createEntry,
   updateEntry,

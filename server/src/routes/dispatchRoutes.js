@@ -6,6 +6,8 @@ const {
   updateTransporter,
   deleteTransporter,
   getCustomerSuggestions,
+  getPendingInvoices,
+  lookupInvoice,
   getEntries,
   createEntry,
   updateEntry,
@@ -20,6 +22,8 @@ router.put('/transporters/:id', requireCapability('dispatch_delete'), updateTran
 router.delete('/transporters/:id', requireCapability('dispatch_delete'), deleteTransporter);
 
 router.get('/customers-suggest', requireCapability('dispatch_view', 'dispatch_entry', 'dispatch_delete'), getCustomerSuggestions);
+router.get('/pending-invoices', requireCapability('dispatch_view', 'dispatch_entry', 'dispatch_delete'), getPendingInvoices);
+router.get('/lookup-invoice', requireCapability('dispatch_view', 'dispatch_entry', 'dispatch_delete'), lookupInvoice);
 
 router.get('/entries', requireCapability('dispatch_view', 'dispatch_entry', 'dispatch_delete'), getEntries);
 router.post('/entries', requireCapability('dispatch_entry', 'dispatch_delete'), createEntry);

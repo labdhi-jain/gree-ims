@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -9,7 +10,7 @@ import Pagination from '../components/Pagination';
 import DispatchImportModal, { downloadDispatchDemoTemplate } from '../components/DispatchImportModal';
 import { fmtDate } from '../utils/date';
 import { handleFormKeyDown } from '../utils/formKeyboard';
-import { canDispatchEdit, canDispatchDelete, formatWhatsappMessage } from '../utils/erpAccess';
+import { hasImsAccess, canDispatchEdit, canDispatchDelete, formatWhatsappMessage } from '../utils/erpAccess';
 
 const todayISO = () => {
   const now = new Date();
@@ -32,14 +33,21 @@ const emptyForm = (defaultTransport = '') => ({
 
 export default function DispatchRegister() {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canEdit = canDispatchEdit(user);
   const canDelete = canDispatchDelete(user);
+  const canViewIms = hasImsAccess(user);
 
   const quickFormRef = useRef(null);
   const editFormRef = useRef(null);
 
   const [transporters, setTransporters] = useState([]);
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
+  const [pendingInvoices, setPendingInvoices] = useState([]);
+  const [matchedOrderHint, setMatchedOrderHint] = useState(null);
+  const [inspectingOrder, setInspectingOrder] = useState(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
 
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
@@ -83,13 +91,15 @@ export default function DispatchRegister() {
 
   const loadMeta = useCallback(async () => {
     try {
-      const [tRes, cRes] = await Promise.all([
+      const [tRes, cRes, pRes] = await Promise.all([
         api.get('/dispatch/transporters'),
         api.get('/dispatch/customers-suggest'),
+        api.get('/dispatch/pending-invoices'),
       ]);
       const list = tRes.data || [];
       setTransporters(list);
       setCustomerSuggestions(cRes.data || []);
+      setPendingInvoices(pRes.data || []);
     } catch {
       // ignore meta errors cleanly
     }
@@ -98,6 +108,85 @@ export default function DispatchRegister() {
   useEffect(() => {
     loadMeta();
   }, [loadMeta]);
+
+  const applyOrderPrefill = useCallback((ord) => {
+    if (!ord) return;
+    setForm((f) => ({
+      ...f,
+      dispatch_date: ord.material_out_date || f.dispatch_date || todayISO(),
+      customer_name: ord.customer_name || f.customer_name,
+      destination: ord.destination || f.destination,
+      invoice_number: ord.invoice_number || f.invoice_number,
+      lot_boxes: ord.lot_boxes ? String(ord.lot_boxes) : f.lot_boxes,
+    }));
+    setMatchedOrderHint(ord);
+    setTimeout(() => {
+      const transportBtn = quickFormRef.current?.querySelector('button[aria-haspopup], button');
+      // Focus Transport SearchableSelect button inside quick entry form if present
+      const selectButtons = quickFormRef.current?.querySelectorAll('button[type="button"]');
+      if (selectButtons && selectButtons.length > 0) {
+        selectButtons[0].focus();
+      } else if (transportBtn) {
+        transportBtn.focus();
+      }
+    }, 50);
+  }, []);
+
+  const lookupInvoiceAndPrefill = useCallback(async (invoiceVal, { forceOverwrite = false } = {}) => {
+    const clean = String(invoiceVal || '').trim();
+    if (!clean) {
+      setMatchedOrderHint(null);
+      return;
+    }
+    try {
+      const res = await api.get('/dispatch/lookup-invoice', { params: { invoice_number: clean } });
+      if (res.data?.found && res.data.order) {
+        const ord = res.data.order;
+        setMatchedOrderHint(ord);
+        setForm((f) => ({
+          ...f,
+          invoice_number: ord.invoice_number || clean,
+          dispatch_date: forceOverwrite ? (ord.material_out_date || f.dispatch_date) : (f.customer_name ? f.dispatch_date : (ord.material_out_date || f.dispatch_date)),
+          customer_name: forceOverwrite || !f.customer_name.trim() ? (ord.customer_name || f.customer_name) : f.customer_name,
+          destination: forceOverwrite || !f.destination.trim() ? (ord.destination || f.destination) : f.destination,
+          lot_boxes: forceOverwrite || !String(f.lot_boxes || '').trim() ? (ord.lot_boxes ? String(ord.lot_boxes) : f.lot_boxes) : f.lot_boxes,
+        }));
+      } else {
+        setMatchedOrderHint(null);
+      }
+    } catch {
+      // ignore lookup failures
+    }
+  }, []);
+
+  useEffect(() => {
+    const invParam = searchParams.get('invoice');
+    if (invParam && canEdit) {
+      setForm((f) => ({ ...f, invoice_number: invParam }));
+      lookupInvoiceAndPrefill(invParam, { forceOverwrite: true });
+      const next = new URLSearchParams(searchParams);
+      next.delete('invoice');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, canEdit, lookupInvoiceAndPrefill]);
+
+  const openLinkedOrderModal = async (invoiceNumber) => {
+    if (!invoiceNumber) return;
+    setInspectLoading(true);
+    setInspectingOrder({ invoice_number: invoiceNumber });
+    try {
+      const res = await api.get('/dispatch/lookup-invoice', { params: { invoice_number: invoiceNumber } });
+      if (res.data?.found) {
+        setInspectingOrder({ ...res.data.order, existingDispatches: res.data.existingDispatches || [] });
+      } else {
+        setInspectingOrder({ notFound: true, invoice_number: invoiceNumber });
+      }
+    } catch {
+      setInspectingOrder({ notFound: true, invoice_number: invoiceNumber });
+    } finally {
+      setInspectLoading(false);
+    }
+  };
 
   const fetchEntries = useCallback(async () => {
     setLoading(true);
@@ -135,7 +224,9 @@ export default function DispatchRegister() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (deleteTarget) {
+        if (inspectingOrder) {
+          setInspectingOrder(null);
+        } else if (deleteTarget) {
           setDeleteTarget(null);
         } else if (editingEntry) {
           setEditingEntry(null);
@@ -145,7 +236,7 @@ export default function DispatchRegister() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingEntry, deleteTarget]);
+  }, [editingEntry, deleteTarget, inspectingOrder]);
 
   const activeTransporters = useMemo(
     () => transporters.filter((t) => t.is_active !== false),
@@ -229,6 +320,7 @@ export default function DispatchRegister() {
       await api.post('/dispatch/entries', form);
       const keepTransport = activeTab !== 'All' ? activeTab : form.transport;
       setForm(emptyForm(keepTransport));
+      setMatchedOrderHint(null);
       showToast('Dispatch entry added');
       fetchEntries();
       loadMeta();
@@ -408,6 +500,40 @@ export default function DispatchRegister() {
         </div>
       </div>
 
+      {/* Pending Material Out Invoices Queue */}
+      {canEdit && pendingInvoices.length > 0 && (
+        <div className="bg-blue-50/80 border border-blue-200 rounded-lg p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="text-xs font-semibold text-blue-900">
+              Pending Material Out Invoices ({pendingInvoices.length}) — click one to auto-fill Dispatch Entry
+            </div>
+            <span className="text-[11px] text-blue-600">Synced via Invoice No.</span>
+          </div>
+          <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
+            {pendingInvoices.map((inv) => (
+              <button
+                key={`${inv.workspace}-${inv.order_id}`}
+                type="button"
+                onClick={() => applyOrderPrefill(inv)}
+                className={`px-2.5 py-1.5 rounded-md text-xs border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                  form.invoice_number && form.invoice_number.trim().toLowerCase() === inv.invoice_number.toLowerCase()
+                    ? 'bg-blue-700 text-white border-blue-700 font-semibold'
+                    : 'bg-white text-gray-800 border-blue-200 hover:border-blue-400 hover:bg-blue-100/50'
+                }`}
+                title={`${inv.mo_number || ''} • Order: ${inv.order_no || '-'} • ${fmtDate(inv.material_out_date)}`}
+              >
+                <span className="font-semibold">{inv.invoice_number}</span>
+                <span className="opacity-75">&bull;</span>
+                <span className="truncate max-w-[160px]">{inv.customer_name}</span>
+                {inv.lot_boxes ? (
+                  <span className="text-[10px] opacity-80">({inv.lot_boxes} Box)</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Quick Entry Card */}
       {canEdit && (
         <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4">
@@ -509,11 +635,22 @@ export default function DispatchRegister() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Invoice No.</label>
+                <label className="block text-xs font-medium text-gray-600 mb-1">
+                  Invoice No.
+                  {matchedOrderHint && (
+                    <span className="ml-1.5 text-[10px] font-semibold text-green-700 bg-green-100 px-1.5 py-0.5 rounded">
+                      Linked: {matchedOrderHint.mo_number || matchedOrderHint.order_no}
+                    </span>
+                  )}
+                </label>
                 <input
                   type="text"
                   value={form.invoice_number}
-                  onChange={(e) => setForm((f) => ({ ...f, invoice_number: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, invoice_number: e.target.value }));
+                    if (matchedOrderHint) setMatchedOrderHint(null);
+                  }}
+                  onBlur={(e) => lookupInvoiceAndPrefill(e.target.value)}
                   placeholder="e.g. GREE/26-27/001"
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500"
                 />
@@ -535,6 +672,7 @@ export default function DispatchRegister() {
                   type="button"
                   onClick={() => {
                     setForm(emptyForm(activeTab !== 'All' ? activeTab : ''));
+                    setMatchedOrderHint(null);
                     setFormError('');
                   }}
                   className="px-4 py-2 text-sm font-medium border border-gray-300 text-gray-700 bg-white hover:bg-gray-50 rounded-md transition-colors cursor-pointer"
@@ -756,7 +894,20 @@ export default function DispatchRegister() {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       {entry.invoice_number ? (
-                        <span className="text-gray-800">{entry.invoice_number}</span>
+                        <div>
+                          <div className="text-gray-800 font-medium">{entry.invoice_number}</div>
+                          {entry.linked_order && (
+                            <button
+                              type="button"
+                              onClick={() => openLinkedOrderModal(entry.invoice_number)}
+                              className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 cursor-pointer"
+                              title="View linked Material Out order details"
+                            >
+                              {entry.linked_order.mo_number || 'MO Linked'}
+                              {entry.linked_order.order_no ? ` • Ord: ${entry.linked_order.order_no}` : ''}
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-amber-50 text-amber-700 border border-amber-200">
                           Pending
@@ -839,7 +990,19 @@ export default function DispatchRegister() {
 
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-600">
                   <div>LR: <span className="font-medium text-gray-800">{entry.lr_number || 'Pending'}</span></div>
-                  <div>Invoice: <span className="font-medium text-gray-800">{entry.invoice_number || 'Pending'}</span></div>
+                  <div>
+                    Invoice:{' '}
+                    <span className="font-medium text-gray-800">{entry.invoice_number || 'Pending'}</span>
+                    {entry.linked_order && (
+                      <button
+                        type="button"
+                        onClick={() => openLinkedOrderModal(entry.invoice_number)}
+                        className="ml-1.5 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-green-50 text-green-700 border border-green-200"
+                      >
+                        {entry.linked_order.mo_number || 'MO'}
+                      </button>
+                    )}
+                  </div>
                   <div>Weight: <span className="text-gray-800">{entry.weight || '—'}</span></div>
                   <div>Lot: <span className="text-gray-800">{entry.lot_boxes || '—'}</span></div>
                 </div>
@@ -1095,6 +1258,109 @@ export default function DispatchRegister() {
         }}
         transporters={activeTransporters}
       />
+
+      {/* Linked Material Out Details Modal */}
+      {inspectingOrder && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-gray-800">Linked Material Out Order</h3>
+                <p className="text-xs text-gray-500">Invoice No: {inspectingOrder.invoice_number}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectingOrder(null)}
+                className="text-gray-400 hover:text-gray-600 text-xl leading-none"
+              >
+                &times;
+              </button>
+            </div>
+
+            {inspectLoading ? (
+              <p className="text-sm text-gray-500 py-4 text-center">Loading order details...</p>
+            ) : inspectingOrder.notFound ? (
+              <p className="text-sm text-gray-500 py-2">No Material Out record found for this Invoice No.</p>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 bg-gray-50 rounded-lg p-3 text-xs">
+                  <div>
+                    <span className="text-gray-400 block">MO #</span>
+                    <span className="font-semibold text-gray-900">{inspectingOrder.mo_number || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block">Order No.</span>
+                    <span className="font-semibold text-gray-900">{inspectingOrder.order_no || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block">Customer</span>
+                    <span className="font-medium text-gray-900">{inspectingOrder.customer_name}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block">Material Out Date</span>
+                    <span className="font-medium text-gray-900">{fmtDate(inspectingOrder.material_out_date)}</span>
+                  </div>
+                </div>
+
+                {inspectingOrder.items && inspectingOrder.items.length > 0 && (
+                  <div className="border border-gray-200 rounded-lg overflow-hidden max-h-60 overflow-y-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase">
+                        <tr>
+                          <th className="px-3 py-2">Product</th>
+                          <th className="px-3 py-2 text-right">Qty</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {inspectingOrder.items.map((it, i) => {
+                          const hasSub = it.sub_unit && it.qty_per_box;
+                          const boxes = hasSub ? Math.floor(it.quantity / it.qty_per_box) : 0;
+                          const loose = hasSub ? it.quantity % it.qty_per_box : it.quantity;
+                          const qtyLabel = hasSub
+                            ? [boxes > 0 ? `${boxes} ${it.unit}` : '', loose > 0 || boxes === 0 ? `${loose} ${it.sub_unit}` : '']
+                                .filter(Boolean)
+                                .join(' + ')
+                            : `${it.quantity} ${it.unit || ''}`;
+                          return (
+                            <tr key={i}>
+                              <td className="px-3 py-2 font-medium text-gray-800">{it.product_name}</td>
+                              <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">{qtyLabel}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              {canViewIms && inspectingOrder.order_id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = inspectingOrder.order_id;
+                    setInspectingOrder(null);
+                    navigate(`/orders/${targetId}`);
+                  }}
+                  className="px-4 py-2 text-xs sm:text-sm font-semibold text-white rounded-md cursor-pointer"
+                  style={{ backgroundColor: '#2057A5' }}
+                >
+                  Open in Inventory &rarr;
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setInspectingOrder(null)}
+                className="px-4 py-2 text-xs sm:text-sm border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
+              >
+                Close (Esc)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
