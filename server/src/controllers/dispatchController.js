@@ -25,6 +25,22 @@ const normalizeTransportName = (raw, transportMap) => {
 
 const isIsoDate = (val) => /^\d{4}-\d{2}-\d{2}$/.test(String(val || '').trim());
 
+const parseWeightValue = (val) => {
+  if (val === undefined || val === null || String(val).trim() === '') return { valid: true, value: null };
+  const cleaned = String(val).trim().replace(/,/g, '').replace(/\s*(kgs?|kilograms?)$/i, '').trim();
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return { valid: false, value: null };
+  return { valid: true, value: num };
+};
+
+const parseLotValue = (val) => {
+  if (val === undefined || val === null || String(val).trim() === '') return { valid: true, value: null };
+  const cleaned = String(val).trim().replace(/,/g, '').replace(/\s*(box(es)?|lots?|pcs?|pieces?)$/i, '').trim();
+  const num = Number(cleaned);
+  if (!Number.isInteger(num) || num < 0) return { valid: false, value: null };
+  return { valid: true, value: num };
+};
+
 const ORDER_LOOKUP_SQL = `
   SELECT o.id AS order_id,
          o.invoice_number AS mo_number,
@@ -68,32 +84,26 @@ const findOrdersByInvoiceMap = async (invoiceStrings) => {
       AND LOWER(TRIM(o.party_name)) = ANY($1::text[])
     ORDER BY o.created_at DESC`;
 
-  const [newRes, oldRes] = await Promise.all([
-    queryWorkspaceSafe(pool.newPool, sql, [keys]),
-    queryWorkspaceSafe(pool.oldPool, sql, [keys]),
-  ]);
+  // Only link orders from the New (2027+) IMS workspace — never carry forward 2026 Old data
+  const newRes = await queryWorkspaceSafe(pool.newPool, sql, [keys]);
 
-  const attach = (rows, workspace) => {
-    for (const r of rows) {
-      const k = String(r.invoice_number || '').trim().toLowerCase();
-      if (k && !map.has(k)) {
-        map.set(k, {
-          order_id: r.order_id,
-          mo_number: r.mo_number,
-          order_no: r.order_no,
-          invoice_number: r.invoice_number,
-          customer_name: r.customer_name,
-          material_out_date: r.material_out_date,
-          destination: r.destination,
-          lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : null,
-          workspace,
-        });
-      }
+  for (const r of newRes.rows) {
+    const k = String(r.invoice_number || '').trim().toLowerCase();
+    if (k && !map.has(k)) {
+      map.set(k, {
+        order_id: r.order_id,
+        mo_number: r.mo_number,
+        order_no: r.order_no,
+        invoice_number: r.invoice_number,
+        customer_name: r.customer_name,
+        material_out_date: r.material_out_date,
+        destination: r.destination,
+        lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : null,
+        workspace: 'new',
+      });
     }
-  };
+  }
 
-  attach(newRes.rows, 'new');
-  attach(oldRes.rows, 'old');
   return map;
 };
 
@@ -116,6 +126,7 @@ const getTransporters = async (req, res, next) => {
 const createTransporter = async (req, res, next) => {
   try {
     const name = String(req.body?.name || '').trim();
+    const showOnHome = typeof req.body?.show_on_home === 'boolean' ? req.body.show_on_home : true;
     if (!name) {
       return res.status(400).json({ error: { message: 'Transporter name is required.' } });
     }
@@ -124,8 +135,8 @@ const createTransporter = async (req, res, next) => {
       return res.status(409).json({ error: { message: 'Transporter already exists.' } });
     }
     const result = await pool.query(
-      'INSERT INTO public.transporters (name) VALUES ($1) RETURNING *',
-      [name]
+      'INSERT INTO public.transporters (name, show_on_home) VALUES ($1, $2) RETURNING *',
+      [name, showOnHome]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -137,7 +148,7 @@ const createTransporter = async (req, res, next) => {
 const updateTransporter = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, is_active } = req.body;
+    const { name, is_active, show_on_home } = req.body;
     const existing = await pool.query('SELECT * FROM public.transporters WHERE id = $1', [id]);
     if (existing.rows.length === 0) {
       return res.status(404).json({ error: { message: 'Transporter not found.' } });
@@ -148,13 +159,14 @@ const updateTransporter = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Transporter name is required.' } });
     }
     const nextActive = typeof is_active === 'boolean' ? is_active : curr.is_active;
+    const nextShowOnHome = typeof show_on_home === 'boolean' ? show_on_home : curr.show_on_home;
 
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const updated = await client.query(
-        'UPDATE public.transporters SET name = $1, is_active = $2 WHERE id = $3 RETURNING *',
-        [nextName, nextActive, id]
+        'UPDATE public.transporters SET name = $1, is_active = $2, show_on_home = $3 WHERE id = $4 RETURNING *',
+        [nextName, nextActive, nextShowOnHome, id]
       );
       if (nextName !== curr.name) {
         await client.query('UPDATE public.dispatch_entries SET transport = $1 WHERE transport = $2', [nextName, curr.name]);
@@ -197,19 +209,29 @@ const deleteTransporter = async (req, res, next) => {
   }
 };
 
-// GET /api/dispatch/customers-suggest
+// GET /api/dispatch/customers-suggest — only New (2027+) IMS customers + dispatch history
 const getCustomerSuggestions = async (req, res, next) => {
   try {
-    const result = await pool.query(`
-      SELECT DISTINCT ON (LOWER(TRIM(name))) TRIM(name) AS customer_name
-      FROM (
-        SELECT customer_name AS name FROM public.customers WHERE customer_name IS NOT NULL AND TRIM(customer_name) != ''
-        UNION ALL
-        SELECT customer_name AS name FROM public.dispatch_entries WHERE customer_name IS NOT NULL AND TRIM(customer_name) != ''
-      ) combined
-      ORDER BY LOWER(TRIM(name)), TRIM(name)
-    `);
-    res.json(result.rows.map((r) => r.customer_name));
+    const [newCustRes, dispCustRes] = await Promise.all([
+      queryWorkspaceSafe(
+        pool.newPool,
+        `SELECT DISTINCT customer_name AS name FROM ims_new.customers WHERE customer_name IS NOT NULL AND TRIM(customer_name) != ''`
+      ),
+      pool.query(
+        `SELECT DISTINCT customer_name AS name FROM public.dispatch_entries WHERE customer_name IS NOT NULL AND TRIM(customer_name) != ''`
+      ),
+    ]);
+
+    const seen = new Map();
+    [...newCustRes.rows, ...dispCustRes.rows].forEach((r) => {
+      const clean = String(r.name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    });
+
+    const list = Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    res.json(list);
   } catch (err) {
     next(err);
   }
@@ -258,6 +280,9 @@ const getEntries = async (req, res, next) => {
     }
     if (missing_invoice === 'true') {
       conditions.push(`(d.invoice_number IS NULL OR TRIM(d.invoice_number) = '')`);
+    }
+    if (req.query.missing_any === 'true') {
+      conditions.push(`((d.lr_number IS NULL OR TRIM(d.lr_number) = '') OR (d.invoice_number IS NULL OR TRIM(d.invoice_number) = ''))`);
     }
 
     const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
@@ -365,21 +390,17 @@ const createEntry = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Transport is required.' } });
     }
 
-    let parsedWeight = null;
-    if (weight !== undefined && weight !== null && String(weight).trim() !== '') {
-      parsedWeight = Number(weight);
-      if (!Number.isFinite(parsedWeight) || parsedWeight < 0) {
-        return res.status(400).json({ error: { message: 'Weight must be a valid non-negative number.' } });
-      }
+    const weightCheck = parseWeightValue(weight);
+    if (!weightCheck.valid) {
+      return res.status(400).json({ error: { message: 'Weight must be a valid non-negative number (e.g. 25.5).' } });
     }
+    const parsedWeight = weightCheck.value;
 
-    let parsedLot = null;
-    if (lot_boxes !== undefined && lot_boxes !== null && String(lot_boxes).trim() !== '') {
-      parsedLot = Number(lot_boxes);
-      if (!Number.isInteger(parsedLot) || parsedLot < 0) {
-        return res.status(400).json({ error: { message: 'Lot / Boxes must be a whole number >= 0.' } });
-      }
+    const lotCheck = parseLotValue(lot_boxes);
+    if (!lotCheck.valid) {
+      return res.status(400).json({ error: { message: 'Lot / Boxes must be a whole number >= 0.' } });
     }
+    const parsedLot = lotCheck.value;
 
     const transRes = await pool.query('SELECT name FROM public.transporters');
     const transMap = new Map(transRes.rows.map((t) => [t.name.toLowerCase(), t.name]));
@@ -437,21 +458,17 @@ const updateEntry = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Transport is required.' } });
     }
 
-    let parsedWeight = null;
-    if (weight !== undefined && weight !== null && String(weight).trim() !== '') {
-      parsedWeight = Number(weight);
-      if (!Number.isFinite(parsedWeight) || parsedWeight < 0) {
-        return res.status(400).json({ error: { message: 'Weight must be a valid non-negative number.' } });
-      }
+    const weightCheck = parseWeightValue(weight);
+    if (!weightCheck.valid) {
+      return res.status(400).json({ error: { message: 'Weight must be a valid non-negative number (e.g. 25.5).' } });
     }
+    const parsedWeight = weightCheck.value;
 
-    let parsedLot = null;
-    if (lot_boxes !== undefined && lot_boxes !== null && String(lot_boxes).trim() !== '') {
-      parsedLot = Number(lot_boxes);
-      if (!Number.isInteger(parsedLot) || parsedLot < 0) {
-        return res.status(400).json({ error: { message: 'Lot / Boxes must be a whole number >= 0.' } });
-      }
+    const lotCheck = parseLotValue(lot_boxes);
+    if (!lotCheck.valid) {
+      return res.status(400).json({ error: { message: 'Lot / Boxes must be a whole number >= 0.' } });
     }
+    const parsedLot = lotCheck.value;
 
     const transRes = await pool.query('SELECT name FROM public.transporters');
     const transMap = new Map(transRes.rows.map((t) => [t.name.toLowerCase(), t.name]));
@@ -629,18 +646,47 @@ const bulkImportEntries = async (req, res, next) => {
   }
 };
 
-// GET /api/dispatch/pending-invoices — recent completed Material Out orders not yet in dispatch_entries
+// GET /api/dispatch/pending-invoices — completed New (2027+) Material Out orders not yet in dispatch_entries
 const getPendingInvoices = async (req, res, next) => {
   try {
-    const sql = `${ORDER_LOOKUP_SQL}
-      WHERE o.status = 'completed'
-        AND NULLIF(TRIM(o.party_name), '') IS NOT NULL
-      ORDER BY COALESCE(o.material_out_date, o.order_date) DESC, o.created_at DESC
-      LIMIT 60`;
+    const paginated = req.query.paginated === 'true';
+    const search = String(req.query.search || '').trim();
+    const fromDate = String(req.query.from_date || '').trim();
+    const toDate = String(req.query.to_date || '').trim();
+    const sortDir = String(req.query.sort_order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-    const [newRes, oldRes, dispRes] = await Promise.all([
-      queryWorkspaceSafe(pool.newPool, sql),
-      queryWorkspaceSafe(pool.oldPool, sql),
+    const conditions = [
+      `o.status = 'completed'`,
+      `NULLIF(TRIM(o.party_name), '') IS NOT NULL`,
+    ];
+    const params = [];
+
+    if (paginated) {
+      if (search) {
+        params.push(`%${search}%`);
+        const idx = params.length;
+        conditions.push(
+          `(c.customer_name ILIKE $${idx} OR COALESCE(o.party_name, '') ILIKE $${idx} OR COALESCE(o.reference_number, '') ILIKE $${idx} OR COALESCE(o.invoice_number, '') ILIKE $${idx} OR COALESCE(c.address, '') ILIKE $${idx})`
+        );
+      }
+      if (fromDate) {
+        params.push(fromDate);
+        conditions.push(`COALESCE(o.material_out_date, o.order_date) >= $${params.length}::date`);
+      }
+      if (toDate) {
+        params.push(toDate);
+        conditions.push(`COALESCE(o.material_out_date, o.order_date) <= $${params.length}::date`);
+      }
+    }
+
+    const limitClause = paginated ? '' : 'LIMIT 60';
+    const sql = `${ORDER_LOOKUP_SQL}
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY COALESCE(o.material_out_date, o.order_date) ${sortDir}, o.created_at ${sortDir}
+      ${limitClause}`;
+
+    const [newRes, dispRes] = await Promise.all([
+      queryWorkspaceSafe(pool.newPool, sql, params),
       pool.query(
         `SELECT DISTINCT LOWER(TRIM(invoice_number)) AS inv
          FROM public.dispatch_entries
@@ -652,36 +698,46 @@ const getPendingInvoices = async (req, res, next) => {
     const seen = new Set();
     const pending = [];
 
-    const collect = (rows, workspace) => {
-      for (const r of rows) {
-        const key = String(r.invoice_number || '').trim().toLowerCase();
-        if (!key || dispatchedSet.has(key) || seen.has(key)) continue;
-        seen.add(key);
-        pending.push({
-          order_id: r.order_id,
-          mo_number: r.mo_number,
-          order_no: r.order_no,
-          invoice_number: r.invoice_number,
-          customer_name: r.customer_name,
-          material_out_date: r.material_out_date,
-          destination: r.destination || '',
-          lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : '',
-          workspace,
-        });
-      }
-    };
+    for (const r of newRes.rows) {
+      const key = String(r.invoice_number || '').trim().toLowerCase();
+      if (!key || dispatchedSet.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      pending.push({
+        order_id: r.order_id,
+        mo_number: r.mo_number,
+        order_no: r.order_no,
+        invoice_number: r.invoice_number,
+        customer_name: r.customer_name,
+        material_out_date: r.material_out_date,
+        destination: r.destination || '',
+        lot_boxes: r.lot_boxes > 0 ? r.lot_boxes : '',
+        workspace: 'new',
+      });
+    }
 
-    collect(newRes.rows, 'new');
-    collect(oldRes.rows, 'old');
+    if (!paginated) {
+      return res.json(pending.slice(0, 30));
+    }
 
-    pending.sort((a, b) => (b.material_out_date || '').localeCompare(a.material_out_date || ''));
-    res.json(pending.slice(0, 30));
+    const total = pending.length;
+    if (String(req.query.limit || '').toLowerCase() === 'all') {
+      return res.json({ data: pending, total, page: 1, limit: total });
+    }
+    const lim = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const pg = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const offset = (pg - 1) * lim;
+    res.json({
+      data: pending.slice(offset, offset + lim),
+      total,
+      page: pg,
+      limit: lim,
+    });
   } catch (err) {
     next(err);
   }
 };
 
-// GET /api/dispatch/lookup-invoice?invoice_number=...
+// GET /api/dispatch/lookup-invoice?invoice_number=... (New 2027+ workspace only)
 const lookupInvoice = async (req, res, next) => {
   try {
     const rawInvoice = String(req.query.invoice_number || '').trim();
@@ -696,22 +752,15 @@ const lookupInvoice = async (req, res, next) => {
       ORDER BY o.created_at DESC
       LIMIT 1`;
 
-    let workspace = 'new';
-    let orderRes = await queryWorkspaceSafe(pool.newPool, sql, [rawInvoice]);
-    if (orderRes.rows.length === 0) {
-      workspace = 'old';
-      orderRes = await queryWorkspaceSafe(pool.oldPool, sql, [rawInvoice]);
-    }
-
+    const orderRes = await queryWorkspaceSafe(pool.newPool, sql, [rawInvoice]);
     if (orderRes.rows.length === 0) {
       return res.json({ found: false });
     }
 
     const order = orderRes.rows[0];
-    const targetPool = workspace === 'new' ? pool.newPool : pool.oldPool;
     const [itemsRes, dispRes] = await Promise.all([
       queryWorkspaceSafe(
-        targetPool,
+        pool.newPool,
         `SELECT p.product_name, SUM(oi.quantity)::int AS quantity, p.unit, p.sub_unit, p.qty_per_box
          FROM order_items oi
          JOIN products p ON p.id = oi.product_id
@@ -740,7 +789,7 @@ const lookupInvoice = async (req, res, next) => {
         material_out_date: order.material_out_date,
         destination: order.destination || '',
         lot_boxes: order.lot_boxes > 0 ? order.lot_boxes : '',
-        workspace,
+        workspace: 'new',
         items: itemsRes.rows,
       },
       existingDispatches: dispRes.rows,

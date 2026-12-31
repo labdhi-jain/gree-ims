@@ -369,8 +369,16 @@ CREATE TABLE IF NOT EXISTS public.transporters (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name VARCHAR(100) NOT NULL UNIQUE,
     is_active BOOLEAN NOT NULL DEFAULT true,
+    show_on_home BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transporters' AND column_name = 'show_on_home') THEN
+        ALTER TABLE public.transporters ADD COLUMN show_on_home BOOLEAN NOT NULL DEFAULT true;
+    END IF;
+END $$;
 
 INSERT INTO public.transporters (name)
 VALUES ('Pragathi'), ('VRL'), ('Pon Pure'), ('ABT'), ('CXL Logistics'), ('Others')

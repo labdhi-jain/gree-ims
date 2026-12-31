@@ -9,6 +9,7 @@ export default function DispatchTransporters() {
   const [transporters, setTransporters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [newName, setNewName] = useState('');
+  const [newShowOnHome, setNewShowOnHome] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -56,12 +57,13 @@ export default function DispatchTransporters() {
 
     setAdding(true);
     try {
-      await api.post('/dispatch/transporters', { name: trimmed });
+      await api.post('/dispatch/transporters', { name: trimmed, show_on_home: newShowOnHome });
       setNewName('');
+      setNewShowOnHome(false);
       showToast('Transporter added');
       loadTransporters();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to add transporter');
+      setError(err.response?.data?.error?.message || err.response?.data?.error || 'Failed to add transporter');
     } finally {
       setAdding(false);
     }
@@ -74,7 +76,19 @@ export default function DispatchTransporters() {
       showToast(t.is_active ? `${t.name} deactivated` : `${t.name} activated`);
       loadTransporters();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update transporter status');
+      setError(err.response?.data?.error?.message || err.response?.data?.error || 'Failed to update transporter status');
+    }
+  };
+
+  const handleToggleHomeTab = async (t) => {
+    setError('');
+    const nextVal = !(t.show_on_home !== false);
+    try {
+      await api.put(`/dispatch/transporters/${t.id}`, { show_on_home: nextVal });
+      showToast(nextVal ? `${t.name} shown on Home tab` : `${t.name} hidden from Home tab`);
+      loadTransporters();
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.response?.data?.error || 'Failed to update Home tab setting');
     }
   };
 
@@ -95,7 +109,7 @@ export default function DispatchTransporters() {
       showToast('Transporter updated');
       loadTransporters();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to rename transporter');
+      setError(err.response?.data?.error?.message || err.response?.data?.error || 'Failed to rename transporter');
     } finally {
       setEditSaving(false);
     }
@@ -109,7 +123,7 @@ export default function DispatchTransporters() {
       showToast('Transporter deleted');
       loadTransporters();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete transporter');
+      setError(err.response?.data?.error?.message || err.response?.data?.error || 'Failed to delete transporter');
     }
   };
 
@@ -153,6 +167,15 @@ export default function DispatchTransporters() {
             className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500"
           />
         </div>
+        <label className="flex items-center gap-2 text-sm text-gray-700 px-2 py-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={newShowOnHome}
+            onChange={(e) => setNewShowOnHome(e.target.checked)}
+            className="h-4 w-4 accent-yellow-500 rounded cursor-pointer"
+          />
+          <span>Show on Home Tab</span>
+        </label>
         <button
           type="submit"
           disabled={adding}
@@ -168,6 +191,7 @@ export default function DispatchTransporters() {
           <thead className="bg-gray-50 border-b border-gray-200 text-xs uppercase text-gray-500">
             <tr>
               <th className="px-4 py-3">Transporter Name</th>
+              <th className="px-4 py-3">Show on Home Tab</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-right">Actions</th>
             </tr>
@@ -175,20 +199,37 @@ export default function DispatchTransporters() {
           <tbody className="divide-y divide-gray-100">
             {loading ? (
               <tr>
-                <td colSpan={3} className="px-4 py-8 text-center text-gray-400">
+                <td colSpan={4} className="px-4 py-8 text-center text-gray-400">
                   Loading transporters...
                 </td>
               </tr>
             ) : transporters.length === 0 ? (
               <tr>
-                <td colSpan={3} className="px-4 py-8 text-center text-gray-400">
+                <td colSpan={4} className="px-4 py-8 text-center text-gray-400">
                   No transporters configured.
                 </td>
               </tr>
             ) : (
-              transporters.map((t) => (
+              transporters.map((t) => {
+                const onHome = t.show_on_home !== false;
+                return (
                 <tr key={t.id} className="hover:bg-gray-50/70">
                   <td className="px-4 py-3 font-medium text-gray-900">{t.name}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleHomeTab(t)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full border transition-colors cursor-pointer ${
+                        onHome
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                          : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
+                      }`}
+                      title="Toggle visibility as a tab on Dispatch Register"
+                    >
+                      <span className={`w-2 h-2 rounded-full ${onHome ? 'bg-blue-600' : 'bg-gray-400'}`} />
+                      {onHome ? 'Shown on Home' : 'Hidden'}
+                    </button>
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={`px-2 py-0.5 text-xs font-medium rounded-full ${
@@ -224,7 +265,8 @@ export default function DispatchTransporters() {
                     </button>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
