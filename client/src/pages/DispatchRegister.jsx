@@ -32,7 +32,7 @@ const emptyForm = (defaultTransport = '') => ({
 });
 
 export default function DispatchRegister() {
-  const { user } = useAuth();
+  const { user, workspaceMode } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const canEdit = canDispatchEdit(user);
@@ -1348,10 +1348,14 @@ export default function DispatchRegister() {
                     setInspectingOrder(null);
                     navigate(`/orders/${targetId}`);
                   }}
-                  className="px-4 py-2 text-xs sm:text-sm font-semibold text-white rounded-md cursor-pointer"
+                  disabled={inspectingOrder.workspace === 'new' && workspaceMode !== 'new'}
+                  title={inspectingOrder.workspace === 'new' && workspaceMode !== 'new' ? 'Unlock New (2027) workspace in Inventory System first to view this order' : 'Open order in Inventory System'}
+                  className="px-4 py-2 text-xs sm:text-sm font-semibold text-white rounded-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{ backgroundColor: '#2057A5' }}
                 >
-                  Open in Inventory &rarr;
+                  {inspectingOrder.workspace === 'new' && workspaceMode !== 'new'
+                    ? 'Unlock New in IMS to Open'
+                    : 'Open in Inventory →'}
                 </button>
               )}
               <button

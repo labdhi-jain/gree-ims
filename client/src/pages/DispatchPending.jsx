@@ -17,7 +17,7 @@ const todayISO = () => {
 };
 
 export default function DispatchPending() {
-  const { user } = useAuth();
+  const { user, workspaceMode } = useAuth();
   const navigate = useNavigate();
   const canEdit = canDispatchEdit(user);
   const canViewIms = hasImsAccess(user);
@@ -213,6 +213,12 @@ export default function DispatchPending() {
   const activeTransportOptions = transporters
     .filter((t) => t.is_active !== false)
     .map((t) => ({ value: t.name, label: t.name }));
+  if (
+    editingEntry?.transport &&
+    !activeTransportOptions.some((o) => o.value.toLowerCase() === editingEntry.transport.toLowerCase())
+  ) {
+    activeTransportOptions.push({ value: editingEntry.transport, label: editingEntry.transport });
+  }
 
   return (
     <div className="space-y-4">
@@ -622,10 +628,12 @@ export default function DispatchPending() {
                     setInspectingOrder(null);
                     navigate(`/orders/${oid}`);
                   }}
-                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-white rounded-md cursor-pointer"
+                  disabled={workspaceMode !== 'new'}
+                  title={workspaceMode !== 'new' ? 'Unlock New (2027) workspace in Inventory System first to view this order' : 'Open order in Inventory System'}
+                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-white rounded-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{ backgroundColor: '#2057A5' }}
                 >
-                  Open in Inventory &rarr;
+                  {workspaceMode === 'new' ? 'Open in Inventory →' : 'Unlock New in IMS to Open'}
                 </button>
               )}
               {canEdit && inspectingOrder.invoice_number && (
