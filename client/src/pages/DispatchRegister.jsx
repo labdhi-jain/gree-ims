@@ -264,23 +264,11 @@ export default function DispatchRegister() {
     return base;
   }, [activeTransporters, editingEntry]);
 
-  // Tabs list: Master (All) + active transporters + any historical transporters present in byTransport
+  // Tabs list: Master (All) + only active transporters enabled to show on Home Tab
   const tabItems = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    transporters.forEach((t) => {
-      if (t.is_active !== false || (byTransport[t.name] || 0) > 0) {
-        seen.add(t.name.toLowerCase());
-        list.push({ name: t.name, count: byTransport[t.name] || 0 });
-      }
-    });
-    Object.keys(byTransport).forEach((name) => {
-      if (!seen.has(name.toLowerCase())) {
-        seen.add(name.toLowerCase());
-        list.push({ name, count: byTransport[name] || 0 });
-      }
-    });
-    return list;
+    return transporters
+      .filter((t) => t.is_active !== false && t.show_on_home !== false)
+      .map((t) => ({ name: t.name, count: byTransport[t.name] || 0 }));
   }, [transporters, byTransport]);
 
   const hasActiveFilters = Boolean(
@@ -507,7 +495,16 @@ export default function DispatchRegister() {
             <div className="text-xs font-semibold text-blue-900">
               Pending Material Out Invoices ({pendingInvoices.length}) — click one to auto-fill Dispatch Entry
             </div>
-            <span className="text-[11px] text-blue-600">Synced via Invoice No.</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/dispatch/pending')}
+                className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                View Pending Table &rarr;
+              </button>
+              <span className="text-[11px] text-blue-600 hidden sm:inline">Synced via Invoice No.</span>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
             {pendingInvoices.map((inv) => (
@@ -602,12 +599,12 @@ export default function DispatchRegister() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Weight</label>
+                <label className="block text-xs font-medium text-gray-600 mb-1">Weight (kg)</label>
                 <input
                   type="text"
                   value={form.weight}
                   onChange={(e) => setForm((f) => ({ ...f, weight: e.target.value }))}
-                  placeholder="e.g. 25 kg"
+                  placeholder="e.g. 25.5"
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500"
                 />
               </div>
@@ -662,7 +659,7 @@ export default function DispatchRegister() {
                   type="text"
                   value={form.lot_boxes}
                   onChange={(e) => setForm((f) => ({ ...f, lot_boxes: e.target.value }))}
-                  placeholder="e.g. 4 Boxes"
+                  placeholder="e.g. 4"
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500"
                 />
               </div>
@@ -1298,7 +1295,14 @@ export default function DispatchRegister() {
                   </div>
                   <div>
                     <span className="text-gray-400 block">Material Out Date</span>
-                    <span className="font-medium text-gray-900">{fmtDate(inspectingOrder.material_out_date)}</span>
+                    <span className="font-medium text-gray-900">
+                      {fmtDate(inspectingOrder.material_out_date)}
+                      {inspectingOrder.workspace && (
+                        <span className="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-blue-50 text-blue-700 border border-blue-200">
+                          {inspectingOrder.workspace === 'new' ? 'New' : 'Old (2026)'}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
 

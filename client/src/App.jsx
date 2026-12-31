@@ -29,6 +29,7 @@ import RoleManagement from './pages/RoleManagement';
 import UnitManagement from './pages/UnitManagement';
 import DispatchRegister from './pages/DispatchRegister';
 import DispatchMessages from './pages/DispatchMessages';
+import DispatchPending from './pages/DispatchPending';
 import DispatchTransporters from './pages/DispatchTransporters';
 import { IMS_CAPABILITIES, DISPATCH_CAPABILITIES } from './utils/erpAccess';
 
@@ -78,6 +79,7 @@ function App() {
             <Route element={<DispatchLayout />}>
               <Route path="/dispatch" element={<DispatchRegister />} />
               <Route path="/dispatch/messages" element={<DispatchMessages />} />
+              <Route path="/dispatch/pending" element={<DispatchPending />} />
               <Route element={<ProtectedRoute roles={['admin', 'dispatch_delete']} />}>
                 <Route path="/dispatch/transporters" element={<DispatchTransporters />} />
               </Route>
