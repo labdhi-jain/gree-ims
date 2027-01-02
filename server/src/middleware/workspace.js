@@ -3,19 +3,20 @@ const pool = require('../config/db');
 const { JWT_SECRET } = require('./auth');
 
 /**
- * Routes each request to either `public` ("old") or `ims_new` ("new").
- * Access to `new` requires a valid user JWT plus a matching signed workspace unlock token
- * issued only after verifying an Admin password.
+ * Routes each request to either `ims_new,public` ("new", open by default) or `public` ("old").
+ * Access to `old` (2026 historical records) requires a valid user JWT plus a matching signed
+ * workspace unlock token issued only after verifying an Admin password.
  */
 const workspaceContext = (req, res, next) => {
-  req.workspaceMode = 'old';
+  req.workspaceMode = 'new';
   if (req.path.startsWith('/api/auth') || req.path === '/api/health' || req.path.startsWith('/uploads')) {
     return pool.runWithWorkspace('old', () => next());
   }
 
-  const mode = String(req.headers['x-workspace-mode'] || 'old').toLowerCase();
-  if (mode !== 'new') {
-    return pool.runWithWorkspace('old', () => next());
+  const mode = String(req.headers['x-workspace-mode'] || 'new').toLowerCase();
+  if (mode !== 'old') {
+    req.workspaceMode = 'new';
+    return pool.runWithWorkspace('new', () => next());
   }
 
   const authHeader = req.headers.authorization;
@@ -26,20 +27,20 @@ const workspaceContext = (req, res, next) => {
   }
   if (!wsToken) {
     return res.status(403).json({
-      error: { code: 'WORKSPACE_LOCKED', message: 'Admin password required to access New workspace.' },
+      error: { code: 'WORKSPACE_LOCKED', message: 'Admin password required to access Old (2026) workspace.' },
     });
   }
 
   try {
     const userPayload = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
     const wsPayload = jwt.verify(wsToken, JWT_SECRET);
-    if (!wsPayload.unlockedNew || wsPayload.forUserId !== userPayload.id) {
+    if (!wsPayload.unlockedOld || wsPayload.forUserId !== userPayload.id) {
       return res.status(403).json({
-        error: { code: 'WORKSPACE_LOCKED', message: 'Admin password required to access New workspace.' },
+        error: { code: 'WORKSPACE_LOCKED', message: 'Admin password required to access Old (2026) workspace.' },
       });
     }
-    req.workspaceMode = 'new';
-    return pool.runWithWorkspace('new', () => next());
+    req.workspaceMode = 'old';
+    return pool.runWithWorkspace('old', () => next());
   } catch (err) {
     return res.status(403).json({
       error: { code: 'WORKSPACE_LOCKED', message: 'Admin unlock expired. Please enter Admin password again.' },

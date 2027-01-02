@@ -30,29 +30,29 @@ export default function Layout() {
     logout,
     workspaceMode,
     workspaceEpoch,
-    pendingNewPrompt,
-    unlockNewWorkspace,
-    switchToOldWorkspace,
-    dismissPendingNewPrompt,
+    pendingOldPrompt,
+    unlockOldWorkspace,
+    switchToNewWorkspace,
+    dismissPendingOldPrompt,
   } = useAuth();
   const navigate = useNavigate();
   const showDispatchSwitch = hasDispatchAccess(user);
 
   useEffect(() => {
-    if (pendingNewPrompt) {
+    if (pendingOldPrompt) {
       setUnlockError('');
       setAdminPassword('');
       setUnlockModalOpen(true);
     }
-  }, [pendingNewPrompt]);
+  }, [pendingOldPrompt]);
 
   const closeUnlockModal = () => {
     setUnlockModalOpen(false);
     setAdminPassword('');
     setUnlockError('');
     setShowAdminPassword(false);
-    if (pendingNewPrompt) {
-      dismissPendingNewPrompt();
+    if (pendingOldPrompt) {
+      dismissPendingOldPrompt();
     }
   };
 
@@ -63,10 +63,10 @@ export default function Layout() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [unlockModalOpen, pendingNewPrompt]);
+  }, [unlockModalOpen, pendingOldPrompt]);
 
-  const handleRequestNew = () => {
-    if (workspaceMode === 'new') return;
+  const handleRequestOld = () => {
+    if (workspaceMode === 'old') return;
     setUnlockError('');
     setAdminPassword('');
     setShowAdminPassword(false);
@@ -82,7 +82,7 @@ export default function Layout() {
     setUnlocking(true);
     setUnlockError('');
     try {
-      await unlockNewWorkspace(adminPassword);
+      await unlockOldWorkspace(adminPassword);
       setUnlockModalOpen(false);
       setAdminPassword('');
       setShowAdminPassword(false);
@@ -255,31 +255,31 @@ export default function Layout() {
             <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200" role="group" aria-label="Workspace mode switch">
               <button
                 type="button"
-                onClick={switchToOldWorkspace}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                onClick={handleRequestOld}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
                   workspaceMode === 'old'
                     ? 'bg-white text-blue-800 shadow-sm ring-1 ring-blue-200'
-                    : 'text-gray-500 hover:text-gray-800'
-                }`}
-                title="2026 Historical Records (Old)"
-              >
-                Old <span className="hidden sm:inline font-normal opacity-75">(2026)</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRequestNew}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
-                  workspaceMode === 'new'
-                    ? 'bg-yellow-500 text-gray-900 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
-                title={workspaceMode === 'new' ? 'Fresh Workspace Active' : 'Requires Admin password to access'}
+                title={workspaceMode === 'old' ? '2026 Historical Records Active' : 'Requires Admin password to access 2026 records'}
               >
-                {workspaceMode !== 'new' && (
+                {workspaceMode !== 'old' && (
                   <svg className="w-3 h-3 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                   </svg>
                 )}
+                Old <span className="hidden sm:inline font-normal opacity-75">(2026)</span>
+              </button>
+              <button
+                type="button"
+                onClick={switchToNewWorkspace}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                  workspaceMode === 'new'
+                    ? 'bg-yellow-500 text-gray-900 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-800'
+                }`}
+                title="Active 2027 Workspace (New)"
+              >
                 New
               </button>
             </div>
@@ -291,7 +291,7 @@ export default function Layout() {
         </main>
       </div>
 
-      {/* Admin Password Modal for Switching to New */}
+      {/* Admin Password Modal for Switching to Old (2026) */}
       {unlockModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/50" onClick={closeUnlockModal} />
@@ -301,9 +301,9 @@ export default function Layout() {
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-lg font-bold text-gray-800">Enter New Workspace</h3>
+                <h3 className="text-lg font-bold text-gray-800">Enter Old (2026) Workspace</h3>
                 <p className="text-xs text-gray-500 mt-1">
-                  Enter an Admin password to access the fresh inventory workspace.
+                  Enter an Admin password to access historical 2026 inventory records.
                 </p>
               </div>
               <button
@@ -369,7 +369,7 @@ export default function Layout() {
                   disabled={unlocking}
                   className="px-4 py-1.5 text-sm font-semibold bg-yellow-500 text-gray-900 rounded hover:bg-yellow-600 disabled:opacity-50"
                 >
-                  {unlocking ? 'Verifying...' : 'Unlock New'}
+                  {unlocking ? 'Verifying...' : 'Unlock Old'}
                 </button>
               </div>
             </div>

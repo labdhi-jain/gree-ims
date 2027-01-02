@@ -14,10 +14,10 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    const wsMode = sessionStorage.getItem('workspace_mode') === 'new' ? 'new' : 'old';
+    const wsMode = sessionStorage.getItem('workspace_mode') === 'old' ? 'old' : 'new';
     const wsToken = sessionStorage.getItem('workspace_token');
     config.headers['X-Workspace-Mode'] = wsMode;
-    if (wsMode === 'new' && wsToken) {
+    if (wsMode === 'old' && wsToken) {
       config.headers['X-Workspace-Token'] = wsToken;
     }
     return config;

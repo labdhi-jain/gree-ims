@@ -5,8 +5,8 @@ const pool = require('../config/db');
 const { JWT_SECRET } = require('../middleware/auth');
 const { sendMail } = require('../lib/mailer');
 
-const issueWorkspaceToken = (forUserId, unlockedBy) =>
-  jwt.sign({ unlockedNew: true, forUserId, unlockedBy }, JWT_SECRET, { expiresIn: '24h' });
+const issueOldWorkspaceToken = (forUserId, unlockedBy) =>
+  jwt.sign({ unlockedOld: true, forUserId, unlockedBy }, JWT_SECRET, { expiresIn: '24h' });
 
 // POST /api/auth/login
 const login = async (req, res, next) => {
@@ -55,11 +55,10 @@ const login = async (req, res, next) => {
       { expiresIn: '24h' }
     );
 
-    const lastWorkspace = user.last_workspace === 'new' ? 'new' : 'old';
-    // If last session was on 'new' and this user just authenticated as admin, unlock 'new' immediately.
-    const workspace = lastWorkspace === 'new' && user.role === 'admin' ? 'new' : 'old';
-    const workspaceToken = workspace === 'new' ? issueWorkspaceToken(user.id, user.id) : null;
-    const pendingWorkspace = lastWorkspace === 'new' && user.role !== 'admin' ? 'new' : null;
+    // Always log into the open New (2027+) workspace by default; Old (2026) requires Admin unlock.
+    const workspace = 'new';
+    const workspaceToken = null;
+    const pendingWorkspace = null;
 
     res.json({
       token,
@@ -72,7 +71,7 @@ const login = async (req, res, next) => {
         email: user.email,
         role: user.role,
         phone: user.phone,
-        last_workspace: lastWorkspace,
+        last_workspace: 'new',
         capabilities,
       },
     });
@@ -181,8 +180,8 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
-// POST /api/auth/unlock-new
-const unlockNewWorkspace = async (req, res, next) => {
+// POST /api/auth/unlock-old
+const unlockOldWorkspace = async (req, res, next) => {
   try {
     const { password } = req.body;
     if (!password) {
@@ -205,11 +204,11 @@ const unlockNewWorkspace = async (req, res, next) => {
       return res.status(403).json({ error: { message: 'Invalid admin password.' } });
     }
 
-    await pool.query("UPDATE users SET last_workspace = 'new' WHERE id = $1", [req.user.id]);
-    const workspaceToken = issueWorkspaceToken(req.user.id, matchedAdmin.id);
+    await pool.query("UPDATE users SET last_workspace = 'old' WHERE id = $1", [req.user.id]);
+    const workspaceToken = issueOldWorkspaceToken(req.user.id, matchedAdmin.id);
 
     res.json({
-      workspace: 'new',
+      workspace: 'old',
       workspaceToken,
       unlockedBy: matchedAdmin.name,
     });
@@ -221,16 +220,16 @@ const unlockNewWorkspace = async (req, res, next) => {
 // POST /api/auth/set-workspace
 const setWorkspacePreference = async (req, res, next) => {
   try {
-    const mode = req.body?.mode === 'new' ? 'new' : 'old';
-    if (mode === 'new') {
+    const mode = req.body?.mode === 'old' ? 'old' : 'new';
+    if (mode === 'old') {
       const wsToken = req.headers['x-workspace-token'];
       if (!wsToken) {
-        return res.status(403).json({ error: { message: 'Admin password required to access New workspace.' } });
+        return res.status(403).json({ error: { message: 'Admin password required to access Old (2026) workspace.' } });
       }
       try {
         const wsPayload = jwt.verify(wsToken, JWT_SECRET);
-        if (!wsPayload.unlockedNew || wsPayload.forUserId !== req.user.id) {
-          return res.status(403).json({ error: { message: 'Admin password required to access New workspace.' } });
+        if (!wsPayload.unlockedOld || wsPayload.forUserId !== req.user.id) {
+          return res.status(403).json({ error: { message: 'Admin password required to access Old (2026) workspace.' } });
         }
       } catch {
         return res.status(403).json({ error: { message: 'Admin unlock expired.' } });
@@ -244,4 +243,4 @@ const setWorkspacePreference = async (req, res, next) => {
   }
 };
 
-module.exports = { login, logout, getMe, forgotPassword, resetPassword, unlockNewWorkspace, setWorkspacePreference };
+module.exports = { login, logout, getMe, forgotPassword, resetPassword, unlockOldWorkspace, setWorkspacePreference };

@@ -14,17 +14,17 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('token'));
   const [workspaceMode, setWorkspaceMode] = useState(
-    sessionStorage.getItem('workspace_mode') === 'new' && sessionStorage.getItem('workspace_token') ? 'new' : 'old'
+    sessionStorage.getItem('workspace_mode') === 'old' && sessionStorage.getItem('workspace_token') ? 'old' : 'new'
   );
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
-  const [pendingNewPrompt, setPendingNewPrompt] = useState(false);
+  const [pendingOldPrompt, setPendingOldPrompt] = useState(false);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
     const onWorkspaceLocked = () => {
       sessionStorage.removeItem('workspace_token');
-      setPendingNewPrompt(true);
+      setPendingOldPrompt(true);
     };
     window.addEventListener('workspace-locked', onWorkspaceLocked);
     return () => window.removeEventListener('workspace-locked', onWorkspaceLocked);
@@ -43,11 +43,12 @@ export function AuthProvider({ children }) {
         setToken(storedToken);
         const wsToken = sessionStorage.getItem('workspace_token');
         const storedMode = sessionStorage.getItem('workspace_mode');
-        if (storedMode === 'new' && wsToken) {
-          setWorkspaceMode('new');
-        } else {
-          sessionStorage.setItem('workspace_mode', 'old');
+        if (storedMode === 'old' && wsToken) {
           setWorkspaceMode('old');
+        } else {
+          sessionStorage.setItem('workspace_mode', 'new');
+          sessionStorage.removeItem('workspace_token');
+          setWorkspaceMode('new');
         }
       } catch {
         localStorage.removeItem('token');
@@ -57,7 +58,7 @@ export function AuthProvider({ children }) {
         sessionStorage.removeItem('workspace_mode');
         setToken(null);
         setUser(null);
-        setWorkspaceMode('old');
+        setWorkspaceMode('new');
       } finally {
         setLoading(false);
       }
@@ -73,16 +74,16 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('workspace_mode');
     localStorage.removeItem('workspace_token');
 
-    if (workspace === 'new' && workspaceToken) {
-      sessionStorage.setItem('workspace_mode', 'new');
-      sessionStorage.setItem('workspace_token', workspaceToken);
-      setWorkspaceMode('new');
-      setPendingNewPrompt(false);
-    } else {
+    if (workspace === 'old' && workspaceToken) {
       sessionStorage.setItem('workspace_mode', 'old');
-      sessionStorage.removeItem('workspace_token');
+      sessionStorage.setItem('workspace_token', workspaceToken);
       setWorkspaceMode('old');
-      setPendingNewPrompt(pendingWorkspace === 'new');
+      setPendingOldPrompt(false);
+    } else {
+      sessionStorage.setItem('workspace_mode', 'new');
+      sessionStorage.removeItem('workspace_token');
+      setWorkspaceMode('new');
+      setPendingOldPrompt(pendingWorkspace === 'old');
     }
 
     setToken(newToken);
@@ -105,15 +106,15 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const unlockNewWorkspace = async (adminPassword) => {
-    const wasAlreadyNew = workspaceMode === 'new';
-    const res = await api.post('/auth/unlock-new', { password: adminPassword });
+  const unlockOldWorkspace = async (adminPassword) => {
+    const wasAlreadyOld = workspaceMode === 'old';
+    const res = await api.post('/auth/unlock-old', { password: adminPassword });
     const { workspaceToken } = res.data;
-    sessionStorage.setItem('workspace_mode', 'new');
+    sessionStorage.setItem('workspace_mode', 'old');
     sessionStorage.setItem('workspace_token', workspaceToken);
-    setWorkspaceMode('new');
-    setPendingNewPrompt(false);
-    if (!wasAlreadyNew) {
+    setWorkspaceMode('old');
+    setPendingOldPrompt(false);
+    if (!wasAlreadyOld) {
       clearSavedFilters();
       setWorkspaceEpoch((e) => e + 1);
       navigate('/ims');
@@ -121,27 +122,27 @@ export function AuthProvider({ children }) {
     return res.data;
   };
 
-  const switchToOldWorkspace = async () => {
+  const switchToNewWorkspace = async () => {
     try {
-      await api.post('/auth/set-workspace', { mode: 'old' });
+      await api.post('/auth/set-workspace', { mode: 'new' });
     } catch {}
     clearSavedFilters();
-    sessionStorage.setItem('workspace_mode', 'old');
+    sessionStorage.setItem('workspace_mode', 'new');
     sessionStorage.removeItem('workspace_token');
-    setWorkspaceMode('old');
-    setPendingNewPrompt(false);
+    setWorkspaceMode('new');
+    setPendingOldPrompt(false);
     setWorkspaceEpoch((e) => e + 1);
     navigate('/ims');
   };
 
-  const dismissPendingNewPrompt = async () => {
+  const dismissPendingOldPrompt = async () => {
     try {
-      await api.post('/auth/set-workspace', { mode: 'old' });
+      await api.post('/auth/set-workspace', { mode: 'new' });
     } catch {}
-    sessionStorage.setItem('workspace_mode', 'old');
+    sessionStorage.setItem('workspace_mode', 'new');
     sessionStorage.removeItem('workspace_token');
-    setWorkspaceMode('old');
-    setPendingNewPrompt(false);
+    setWorkspaceMode('new');
+    setPendingOldPrompt(false);
     setWorkspaceEpoch((e) => e + 1);
   };
 
@@ -156,8 +157,8 @@ export function AuthProvider({ children }) {
     sessionStorage.removeItem('workspace_mode');
     setToken(null);
     setUser(null);
-    setWorkspaceMode('old');
-    setPendingNewPrompt(false);
+    setWorkspaceMode('new');
+    setPendingOldPrompt(false);
     navigate('/login');
   };
 
@@ -169,12 +170,12 @@ export function AuthProvider({ children }) {
         loading,
         workspaceMode,
         workspaceEpoch,
-        pendingNewPrompt,
+        pendingOldPrompt,
         login,
         logout,
-        unlockNewWorkspace,
-        switchToOldWorkspace,
-        dismissPendingNewPrompt,
+        unlockOldWorkspace,
+        switchToNewWorkspace,
+        dismissPendingOldPrompt,
       }}
     >
       {children}
