@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 import { handleFormKeyDown } from '../utils/formKeyboard';
+import TransporterBulkUploadModal, { downloadTransportersDemoTemplate } from '../components/TransporterBulkUploadModal';
 
 export default function DispatchTransporters() {
   const addFormRef = useRef(null);
@@ -16,6 +17,7 @@ export default function DispatchTransporters() {
 
   const [editing, setEditing] = useState(null);
   const [editSaving, setEditSaving] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -128,18 +130,40 @@ export default function DispatchTransporters() {
   };
 
   return (
-    <div className="space-y-4 max-w-4xl">
+    <div className="space-y-4 max-w-5xl">
       {toast && (
         <div className="fixed top-4 right-4 z-50 bg-green-600 text-white px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium">
           {toast}
         </div>
       )}
 
-      <div>
-        <h2 className="text-xl sm:text-2xl font-bold text-gray-800">Transporters</h2>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Manage transport companies shown as tabs and selectable options in Dispatch Management
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold text-gray-800">Transporters</h2>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Manage transport companies shown as tabs and selectable options in Dispatch Management
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={downloadTransportersDemoTemplate}
+            className="px-3 py-2 border border-gray-300 bg-white text-gray-700 rounded hover:bg-gray-50 transition-colors text-sm font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <svg className="w-4 h-4 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Demo Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="px-4 py-2 border border-yellow-500 bg-yellow-50 text-gray-900 rounded hover:bg-yellow-100 transition-colors font-medium text-sm cursor-pointer"
+          >
+            Bulk Upload Excel
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -271,6 +295,16 @@ export default function DispatchTransporters() {
           </tbody>
         </table>
       </div>
+
+      <TransporterBulkUploadModal
+        isOpen={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        existingTransporters={transporters}
+        onSuccess={(res) => {
+          showToast(res?.message || 'Transporters uploaded successfully');
+          loadTransporters();
+        }}
+      />
 
       {/* Rename Modal */}
       {editing && (

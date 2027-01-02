@@ -799,9 +799,97 @@ const lookupInvoice = async (req, res, next) => {
   }
 };
 
+// POST /api/dispatch/transporters/bulk (Admin)
+const bulkCreateTransporters = async (req, res, next) => {
+  const { transporters } = req.body;
+  if (!Array.isArray(transporters) || transporters.length === 0) {
+    return res.status(400).json({ error: { message: 'Transporters list is required and cannot be empty.' } });
+  }
+  if (transporters.length > 1000) {
+    return res.status(400).json({ error: { message: 'Maximum 1000 transporters can be uploaded at once.' } });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existingRes = await client.query('SELECT LOWER(TRIM(name)) AS name_lower FROM public.transporters');
+    const existingNames = new Set(existingRes.rows.map((r) => r.name_lower).filter(Boolean));
+
+    const rowErrors = [];
+    const seenNames = new Set();
+    const toInsert = [];
+    let skippedCount = 0;
+
+    for (let i = 0; i < transporters.length; i++) {
+      const item = transporters[i] || {};
+      const rowNum = Number(item.rowNumber) || i + 2;
+      const name = String(item.name || '').trim();
+
+      if (!name) {
+        rowErrors.push({ row: rowNum, name: '(empty)', error: 'Transporter name is required' });
+        continue;
+      }
+      if (name.length > 100) {
+        rowErrors.push({ row: rowNum, name, error: 'Transporter name must be <= 100 characters' });
+        continue;
+      }
+
+      const lower = name.toLowerCase();
+      if (seenNames.has(lower)) {
+        rowErrors.push({ row: rowNum, name, error: `Duplicate transporter "${name}" in sheet` });
+        continue;
+      }
+      seenNames.add(lower);
+
+      if (existingNames.has(lower)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const showOnHome = typeof item.show_on_home === 'boolean' ? item.show_on_home : false;
+      toInsert.push({ name, show_on_home: showOnHome });
+    }
+
+    if (rowErrors.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: { message: `${rowErrors.length} row(s) have validation errors.` },
+        rowErrors,
+      });
+    }
+
+    const inserted = [];
+    for (const t of toInsert) {
+      const ins = await client.query(
+        'INSERT INTO public.transporters (name, show_on_home) VALUES ($1, $2) RETURNING *',
+        [t.name, t.show_on_home]
+      );
+      inserted.push(ins.rows[0]);
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      message:
+        skippedCount > 0
+          ? `${inserted.length} transporter(s) added (${skippedCount} already existed, skipped)`
+          : `${inserted.length} transporter(s) uploaded successfully`,
+      insertedCount: inserted.length,
+      skippedCount,
+      transporters: inserted,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    next(err);
+  } finally {
+    client.release();
+  }
+};
+
 module.exports = {
   getTransporters,
   createTransporter,
+  bulkCreateTransporters,
   updateTransporter,
   deleteTransporter,
   getCustomerSuggestions,

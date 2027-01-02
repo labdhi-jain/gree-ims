@@ -12,6 +12,10 @@ const workspaceContext = (req, res, next) => {
   if (req.path.startsWith('/api/auth') || req.path === '/api/health' || req.path.startsWith('/uploads')) {
     return pool.runWithWorkspace('old', () => next());
   }
+  if (req.path.startsWith('/api/dispatch')) {
+    req.workspaceMode = 'new';
+    return pool.runWithWorkspace('new', () => next());
+  }
 
   const mode = String(req.headers['x-workspace-mode'] || 'new').toLowerCase();
   if (mode !== 'old') {

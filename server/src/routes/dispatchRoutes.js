@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   getTransporters,
   createTransporter,
+  bulkCreateTransporters,
   updateTransporter,
   deleteTransporter,
   getCustomerSuggestions,
@@ -17,6 +18,7 @@ const {
 const { requireCapability } = require('../middleware/auth');
 
 router.get('/transporters', requireCapability('dispatch_view', 'dispatch_entry', 'dispatch_delete'), getTransporters);
+router.post('/transporters/bulk', requireCapability('dispatch_delete'), bulkCreateTransporters);
 router.post('/transporters', requireCapability('dispatch_delete'), createTransporter);
 router.put('/transporters/:id', requireCapability('dispatch_delete'), updateTransporter);
 router.delete('/transporters/:id', requireCapability('dispatch_delete'), deleteTransporter);
